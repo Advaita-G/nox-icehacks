@@ -42,6 +42,61 @@ test('a long thin cylinder rotated horizontally keeps its meter dimensions withi
   const physics = new Physics(value.scene); try { assert.equal(physics.sample().bodies.length, 1); } finally { physics.free(); }
 });
 
+test('sketched triangular ramp uses a true wedge collider in either direction', async () => {
+  for (const [highSide, direction] of [['left', 1], ['right', -1]]) {
+    const value = await compile(plan([
+      part('floor', [box(10, .2, 4)], { position: xyz(0, -.1) }),
+      part('ramp', [{ shape: 'wedge', size: xyz(4, 2, 1), highSide }], { stackAbove: 'floor' }),
+      part('ball', [{ shape: 'sphere', size: xyz(.3, .3, .3) }], {
+        fixed: false, position: xyz(-direction * 1.6), stackAbove: 'ramp',
+      }),
+    ]));
+    const [floor, ramp, ball] = value.scene.objects;
+    const shape = geometryParts(ramp)[0];
+    assert.equal(shape.shape, 'convex');
+    assert.equal(shape.vertices.length, 6);
+    for (const z of [-.5, .5]) {
+      assert.deepEqual(shape.vertices.filter(v => v.z === z).map(v => [v.x, v.y]),
+        [[-2, -1], [2, -1], [-direction * 2, 1]]);
+    }
+    assert.ok(Math.abs(ramp.position.y - ramp.height / 2) < 1e-4);
+    assert.ok(Math.abs(floor.position.y + floor.height / 2) < 1e-8);
+    const physics = new Physics(value.scene);
+    try {
+      for (let i = 0; i < 120; i++) physics.step();
+      const moved = physics.sample().bodies.find(b => b.objectId === 'ball').position;
+      assert.ok((moved.x - ball.position.x) * direction > .5, 'ball moves downhill');
+      assert.ok(moved.y < ball.position.y, 'ball descends along the slope');
+    } finally { physics.free(); }
+  }
+});
+
+test('ramp control: only the surface changes under a centered ball', async t => {
+  for (const side of ['flat', 'left', 'right']) {
+    const surface = side === 'flat' ? box(4, 2, 1) : { shape: 'wedge', highSide: side, size: xyz(4, 2, 1) };
+    const { scene } = await compile(plan([
+      part('surface', [surface]),
+      part('ball', [{ shape: 'sphere', size: xyz(.3, .3, .3) }], { fixed: false, position: xyz(0, 1.4) }),
+    ]));
+    const physics = new Physics(scene);
+    try {
+      for (let i = 0; i < 120; i++) physics.step();
+      const x = physics.sample().bodies.find(b => b.objectId === 'ball').position.x;
+      t.diagnostic(`${side}: x = ${x.toFixed(3)} m after 120 steps`);
+      if (side === 'flat') assert.ok(Math.abs(x) < .01);
+      else assert.ok((side === 'left' ? x : -x) > .5);
+    } finally { physics.free(); }
+  }
+});
+
+test('a box cannot represent the observed triangular ramp and a wedge must name its high side', async () => {
+  const grounding = { ...part('ramp', []).grounding, note: 'Left vertical edge and descending diagonal forming the inclined plane outline.' };
+  const drawing = plan([part('ramp', [box(4, 2, 1)], { grounding })]);
+  await assert.rejects(compile(drawing), /triangular ramp requires a wedge/);
+  drawing.bodies[0].shapes[0] = { shape: 'wedge', size: xyz(4, 2, 1) };
+  await assert.rejects(compile(drawing), /high side/);
+});
+
 test('declared ground → wall → gable contacts resolve in dependency order with no floating roof', async () => {
   const vertices = [-1, 1].flatMap(z => [xyz(-2, 0, z), xyz(2, 0, z), xyz(0, 1.5, z)]);
   const value = await compile(plan([part('roof', [{ shape: 'convex', vertices }], { stackAbove: 'wall', position: xyz(0, 100) }), part('wall', [box(4, 3, 2)], { stackAbove: 'floor', position: xyz(0, -5) }), part('floor', [box(12, .2, 8)])]));

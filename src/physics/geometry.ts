@@ -1,7 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { check } from './scene.ts';
-import type { GeometryPart, SceneObject } from './scene.ts';
+import type { GeometryPart, SceneObject, Vec3 } from './scene.ts';
 import { ZERO, IDENTITY } from './math.ts';
+
+export function wedgeVertices({ x: w, y: h, z: d }: Vec3, highSide: 'left' | 'right' = 'left'): Vec3[] {
+  const crest = highSide === 'left' ? -w / 2 : w / 2;
+  return [-d / 2, d / 2].flatMap(z => [
+    { x: -w / 2, y: -h / 2, z }, { x: w / 2, y: -h / 2, z }, { x: crest, y: h / 2, z },
+  ]);
+}
 
 export function geometryParts(o: SceneObject): GeometryPart[] {
   const w = o.width, h = o.height, d = o.depth, t = o.wallThickness;
@@ -14,7 +21,7 @@ export function geometryParts(o: SceneObject): GeometryPart[] {
   }));
   if (o.kind === 'ball') return [part('sphere')];
   if (o.kind === 'cylinder' || o.kind === 'capsule') return [part(o.kind)];
-  if (o.kind === 'ramp') return [{ ...part('convex'), vertices: [-d / 2, d / 2].flatMap(z => [{ x: -w / 2, y: -h / 2, z }, { x: w / 2, y: -h / 2, z }, { x: -w / 2, y: h / 2, z }]) }];
+  if (o.kind === 'ramp') return [{ ...part('convex'), vertices: wedgeVertices({ x: w, y: h, z: d }) }];
   if (o.kind === 'container') return [part('box', w, t, d, 0, -(h - t) / 2),
     ...[-1, 1].flatMap(sign => [part('box', w, h - t, t, 0, t / 2, sign * (d - t) / 2), part('box', t, h - t, d - 2 * t, sign * (w - t) / 2, t / 2)]),
   ];
