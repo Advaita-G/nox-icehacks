@@ -1,17 +1,21 @@
 export interface AssistantReply { message: string; reviewRequired: boolean; changes: string[] }
 type Message = string | Promise<string>;
 export interface AssistantHost {
+  measure?(text: string): string | undefined;
   demo(topic?: string): Message;
-  run(): Message;
+  run(seconds?: number): Message;
   pause(): Message;
+  step?(): Message;
+  measurements?(): Message;
   reset(): Message;
   undo?(): Message;
   baseline(): Message;
   compare(): Message;
+  moon?(): Message;
   save(): Message;
   source(): Message;
   select(name: string): Message;
-  create?(name: string): Message;
+  create?(name: string, seconds?: number): Message;
   hasDrawing?(): boolean;
   interpret?(instruction?: string): Promise<AssistantReply>;
   review(text: string): Promise<AssistantReply>;
@@ -20,7 +24,7 @@ export interface AssistantHost {
 }
 
 const reply = (message: string): AssistantReply => ({ message, reviewRequired: false, changes: [] });
-export const normalizeAssistantInput = (text: string) => text.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey\s+)?(?:jarvis|nox|knox)[,:]?\s+/, '').replace(/^please\s+|,?\s+please$/g, '').replace(/\s+/g, ' ');
+export const normalizeAssistantInput = (text: string) => text.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey\s+)?(?:jarvis|nox|knox)[,:]?\s+/, '').replace(/^please\s+|,?\s+please$/g, '').replace(/^(?:could|can|would) you (?:please )?(?=run|step|pause|resume|restart|reset|stop|save|simulate|change|set|make|start|play|show|create|build|open|select|double|halve)/, '').replace(/\s+/g, ' ');
 const cancel = /^(?:no(?:,? thanks)?|cancel(?: (?:it|that|checking|the request|the change|the proposal|the preview))?|stop (?:checking|the request)|never mind|nevermind|discard(?: (?:it|that|the change))?)$/;
 export const isAssistantCancellation = (text: string): boolean => cancel.test(normalizeAssistantInput(text));
 const confirm = /^(?:yes(?:,? (?:apply|confirm)(?: it| that| the change| the changes)?)?(?:,? please)?|yeah|yep|apply(?: (?:it|that|the change|the changes|the preview))?|confirm(?: (?:it|that|the change|the changes|the preview))?|go ahead|do it)$/;
@@ -75,10 +79,24 @@ export class AssistantActions {
       if (this.reviewOpen) await this.host.cancel();
       return this.review(input, epoch, () => this.host.interpret!(input));
     }
+    if (!this.reviewOpen) {
+      const measurement = this.host.measure?.(text);
+      if (measurement) return reply(measurement);
+    }
     let action: (() => Message) | undefined;
-    if (/^(?:demo|(?:start|run)(?: a| the)? demo|show (?:me )?(?:a demo|what you can do|everything)|take me through it|what can you do|demonstrate(?: what you can do)?)$/.test(text)) action = () => this.host.demo();
+    const timed = /^(create a ramp and run|(?:play|run|simulate)(?: (?:it|the simulation|the experiment))?) for (.+?) (?:s|seconds?|secs?)$/.exec(text);
+    if (/^(?:compare|rerun|repeat|try)(?: it)? (?:with |under |on )?(?:the )?(?:moon|lunar)(?: gravity)?$/.test(text) && this.host.moon) action = () => this.host.moon!();
+    else if (timed) {
+      const word = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'].indexOf(timed[2]!);
+      const seconds = word >= 0 ? word : /^(?:\d+\.?\d*|\.\d+)$/.test(timed[2]!) ? Number(timed[2]) : NaN;
+      if (!Number.isFinite(seconds) || seconds < .1 || seconds > 30) return reply('Choose a duration from 0.1 to 30 seconds, like “run for two seconds”.');
+      if (timed[1] === 'create a ramp and run' && this.host.create) action = () => this.host.create!('ramp-ball', seconds);
+      else action = () => this.host.run(seconds);
+    } else if (/^(?:demo|(?:start|run)(?: a| the)? demo|show (?:me )?(?:a demo|what you can do|everything)|take me through it|what can you do|demonstrate(?: what you can do)?)$/.test(text)) action = () => this.host.demo();
     else if (new RegExp(`^(?:show(?: me)?|demonstrate) (?:a |the )?${builtin}(?: demo| experiment| simulation)?$`).test(text)) action = () => this.host.demo(input);
     else if (/^(?:run|start|play|resume|continue)(?: (?:it|the experiment|experiment|the simulation|simulation))?$/.test(text)) action = () => this.host.run();
+    else if (/^(?:step|step forward|advance one frame|advance one step)$/.test(text) && this.host.step) action = () => this.host.step!();
+    else if (/^(?:measure|(?:show|open)(?: me)?(?: the)? (?:measurements|graph|plot))$/.test(text) && this.host.measurements) action = () => this.host.measurements!();
     else if (/^(?:pause|stop)(?: (?:it|the experiment|experiment|the simulation|simulation))?$/.test(text)) action = () => this.host.pause();
     else if (/^(?:reset|restart)(?: (?:it|the experiment|experiment|the simulation|simulation))?$|^start over$/.test(text)) action = () => this.host.reset();
     else if (/^(?:undo(?: (?:it|that|the change|the last change))?|go back(?: one version)?)$/.test(text) && this.host.undo) action = () => this.host.undo!();
@@ -88,7 +106,7 @@ export class AssistantActions {
     else if (/^(?:source|draw|(?:show|open)(?: me)?(?: the| my| original)? (?:source|sketch|drawing|photo))$/.test(text)) action = () => this.host.source();
     else {
       const selected = /^(?:select|choose|focus on) (?:the )?(.+)$/.exec(text);
-      const created = new RegExp(`^(?:(?:can|could|would|will) you(?: please)? )?(?:create|open|make|build)(?: me)? (?:a |an |the )?(ramp(?: (?:with|and) (?:a |the )?ball)?|ball (?:on|rolling down) (?:a |the )?ramp|${builtin})(?: experiment| simulation)?$`).exec(text);
+      const created = new RegExp(`^(?:(?:can|could|would|will) you(?: please)? )?(?:create|open|make|build|simulate)(?: me)? (?:a |an |the )?(ramp(?: (?:with|and) (?:a |the )?ball)?|ball (?:on|rolling down) (?:a |the )?ramp|${builtin})(?: experiment| simulation)?$`).exec(text);
       if (selected) action = () => this.host.select(selected[1]!);
       else if (created && this.host.create) action = () => this.host.create!(/\bramp\b/.test(created[1]!) ? 'ramp-ball' : /^domino/.test(created[1]!) ? 'dominoes' : created[1]!.replace(' cart', ''));
     }

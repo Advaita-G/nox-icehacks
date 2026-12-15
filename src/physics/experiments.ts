@@ -1,4 +1,4 @@
-import { Physics, ENGINE, SAMPLE_EVERY, SETTINGS } from './engine.ts';
+import { Physics, DT, ENGINE, SAMPLE_EVERY, SETTINGS } from './engine.ts';
 import type { Checkpoint, Run, Sample } from './engine.ts';
 import { applyCommands, check, keys, LIMITS, number, record, text, quaternion, validateScene, vector } from './scene.ts';
 import type { CommandBatch, Scene } from './scene.ts';
@@ -30,6 +30,7 @@ export class Workbench {
   library: Library;
   physics: Physics;
   running = false;
+  private stopTick = Infinity;
   replayTime: number | null = null;
   notice = '';
   restartRequired = false;
@@ -47,17 +48,20 @@ export class Workbench {
     if (this.replayTime !== null) return sampleAt(this.selected.run, this.replayTime);
     return this.physics.sample();
   }
-  pause(): void { this.running = false; }
+  pause(): void { this.running = false; this.stopTick = Infinity; }
   capture(): void {
     if (this.restartRequired) return;
     const sample = this.physics.sample(), samples = this.selected.run.samples;
     if (samples.at(-1)!.simulationTime < sample.simulationTime - 1e-8) samples.push(sample);
     this.selected.checkpoint = this.physics.checkpoint();
   }
-  play(): void {
+  play(seconds?: number): void {
     check(!this.restartRequired, 'Reset explicitly to restart this saved setup; old history is retained.');
     check(this.replayTime === null, 'Exit replay with Resume live, or Reset to run from the setup.');
     check(this.physics.time < LIMITS.seconds - 1e-8, '30 s run complete. Reset or edit for a new run.');
+    const ticks = seconds === undefined ? Infinity : Math.round(seconds / DT);
+    if (seconds !== undefined) check(ticks > 0 && (this.physics.ticks + ticks) * DT <= LIMITS.seconds, 'Choose a duration that fits within the 30 second experiment.');
+    this.stopTick = this.physics.ticks + ticks;
     this.running = true;
   }
   tick(): void {
@@ -65,7 +69,7 @@ export class Workbench {
     check(this.replayTime === null, 'Exit replay before stepping the live solver.');
     const sample = this.physics.step();
     if (this.physics.ticks % SAMPLE_EVERY === 0 || this.physics.time >= LIMITS.seconds - 1e-8) this.selected.run.samples.push(sample);
-    if (this.physics.time >= LIMITS.seconds - 1e-8) { this.pause(); this.capture(); }
+    if (this.physics.ticks >= this.stopTick || this.physics.time >= LIMITS.seconds - 1e-8) { this.pause(); this.capture(); }
   }
   edit(batch: unknown, description = 'Direct edit'): void {
     record(batch); check(batch.contextToken === this.contextToken, 'Stale experiment context. Refresh before applying this command.');
@@ -88,6 +92,23 @@ export class Workbench {
     this.selected.run = { ...newRun(this.selected.id, physics.sample()), interventions: this.selected.run.interventions };
     delete this.selected.checkpoint;
     this.restartRequired = false; this.contextToken = id();
+  }
+  prepareMoonRun(): number {
+    check(!this.running && this.replayTime === null && !this.restartRequired, 'Pause a live experiment first.');
+    check(!this.experiment.baseline, 'A baseline is already pinned. Compare it or start a new experiment first.');
+    const seconds = this.physics.time;
+    check(seconds >= .1, 'Run an experiment for at least 0.1 seconds first.');
+    check(this.scene.gravity.y !== -1.62 || this.scene.gravity.x !== 0 || this.scene.gravity.z !== 0, 'This run already uses Moon gravity.');
+    // A normal edit continues from the current pose. A controlled rerun must start at the original pose.
+    const scene = applyCommands(this.scene, { ...this.commandContext, operations: [{ type: 'set-gravity', gravity: { x: 0, y: -1.62, z: 0 } }] });
+    const physics = new Physics(scene);
+    const next = version(scene, physics.sample(), 'Moon gravity');
+    this.pinBaseline();
+    this.physics.free(); this.physics = physics;
+    this.experiment.versions.push(next); this.experiment.selectedVersionId = next.id;
+    this.contextToken = id();
+    this.notice = 'Original run retained as baseline.';
+    return seconds;
   }
   pinBaseline(): void { this.capture(); this.experiment.baseline = structuredClone(this.selected); this.notice = 'Baseline retained independently of future edits and resets.'; }
   replay(time = 0): void {

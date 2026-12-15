@@ -1,3 +1,4 @@
+import { readPhysics } from './assistant/measure.ts';
 import './style.css';
 import './ui/shell.css';
 import { initShell } from './ui/shell.ts';
@@ -11,9 +12,11 @@ import { unlockJudgeLink } from './assistant/access.ts';
 import { proposalMarks } from './assistant/proposal.ts';
 import { canApplyDirectly, describeApplied } from './input/changes.ts';
 import './assistant/panel.css';
+import './ui/studio.css';
+import './ui/intro.js';
 import * as THREE from 'three';
 import { Viewport } from './viewport.ts';
-import { FixedClock, initPhysics, Physics } from './physics/engine.ts';
+import { DT, FixedClock, initPhysics, Physics } from './physics/engine.ts';
 import type { BodySample, Run } from './physics/engine.ts';
 import { BrowserStorage, validateLibrary, Workbench } from './physics/experiments.ts';
 import { EXAMPLES, rampBall } from './physics/examples.ts';
@@ -112,7 +115,7 @@ function refresh(): void {
   el('assumptions').replaceChildren(...bench.scene.assumptions.map(a => { const li = document.createElement('li'); li.textContent = a; return li; }));
   const intervention = bench.selected.run.interventions.at(-1);
   el('intervention').textContent = intervention ? `${intervention.description} at ${intervention.previousTime.toFixed(3)} s in the previous version. This version starts at 0 s.` : 'Edits preserve the prior version and pause playback.';
-  el('message').textContent = `${bench.notice || 'Physics workbench ready.'}${dirty ? ' Unsaved changes.' : ''}`;
+  el('message').textContent = `${bench.notice || ''}${dirty ? ' Unsaved changes.' : ''}`;
   panels(); draw(); inputUI?.sync();
 }
 function fit(): void { draw(); viewport?.fit(bench.scene); }
@@ -120,7 +123,9 @@ function draw(): void {
   if (!bench || !viewport || viewport.transform.dragging) return;
   const baseline = bench.experiment.baseline;
   viewport.transform.enabled = document.body.dataset.tools === 'open' && !bench.restartRequired && bench.replayTime === null;
-  viewport.update(bench.scene, bench.sample, selectedId, baseline ? { scene: baseline.scene, sample: baseline.run.samples.findLast(s => s.simulationTime <= bench.sample.simulationTime + 1e-8) ?? baseline.run.samples[0] } : undefined);
+  const sample = bench.sample;
+  viewport.trace(bench.selected.run.samples, sample.simulationTime, selectedId);
+  viewport.update(bench.scene, sample, selectedId, baseline ? { scene: baseline.scene, sample: baseline.run.samples.findLast(s => s.simulationTime <= sample.simulationTime + 1e-8) ?? baseline.run.samples[0] } : undefined);
 }
 function svgNode(tag: string, attributes: Record<string, string>, textValue?: string): SVGElement {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -129,32 +134,51 @@ function svgNode(tag: string, attributes: Record<string, string>, textValue?: st
 function metricValue(b: BodySample): number {
   const metric = el<HTMLSelectElement>('metric').value; return metric === 'x' ? b.position.x : metric === 'y' ? b.position.y : metric === 'z' ? b.position.z : b.speed;
 }
-function graphSeries(run: Run): { t: number; v: number }[] {
-  return run.samples.flatMap(s => { const b = s.bodies.find(b => b.objectId === selectedId); return b ? [{ t: s.simulationTime, v: metricValue(b) }] : []; });
+function graphSeries(run: Run, value = metricValue): { t: number; v: number }[] {
+  return run.samples.flatMap(s => { const b = s.bodies.find(b => b.objectId === selectedId); return b ? [{ t: s.simulationTime, v: value(b) }] : []; });
 }
 function panels(): void {
   const sample = bench.sample, body = sample.bodies.find(b => b.objectId === selectedId);
   el('clock').textContent = `${sample.simulationTime.toFixed(3)} s`; el('mode').textContent = bench.replayTime !== null ? 'Recorded replay' : bench.running ? 'Running' : 'Paused';
   el<HTMLButtonElement>('pause').disabled = !bench.running;
+  el<HTMLButtonElement>('play').disabled = bench.running || !bench.scene.objects.length || bench.restartRequired || bench.replayTime !== null || bench.physics.time >= LIMITS.seconds - 1e-8;
   const run = bench.selected.run, scrub = el<HTMLInputElement>('scrub'); scrub.max = String(run.samples.at(-1)!.simulationTime); scrub.disabled = run.samples.length < 2;
   if (document.activeElement !== scrub) scrub.value = String(bench.replayTime ?? sample.simulationTime);
   el<HTMLButtonElement>('replay').disabled = run.samples.length < 2;
+  const { x: gx, y: gy, z: gz } = bench.scene.gravity;
+  el('gravity-value').textContent = `Gravity  ${Math.hypot(gx, gy, gz).toFixed(2)} m/s²`;
+  el('moon').hidden = !body || bench.running || bench.replayTime !== null || bench.restartRequired || !!bench.experiment.baseline || sample.simulationTime < .1 || (gx === 0 && gy === -1.62 && gz === 0);
+  el('speed-meter').hidden = !body;
+  el('baseline').textContent = bench.experiment.baseline ? 'Replace baseline' : 'Keep baseline';
+  if (body) {
+    el('speed-label').textContent = (bench.scene.objects.find(o => o.id === selectedId)?.label ?? 'Object') + ' · Speed';
+    el('speed-value').textContent = body.speed.toFixed(3) + ' m/s';
+    const original = bench.running ? undefined : bench.experiment.baseline?.run.samples.findLast(s => Math.abs(s.simulationTime - sample.simulationTime) < 1e-8)?.bodies.find(b => b.objectId === selectedId);
+    el('reference-speed').hidden = !original;
+    el('reference-speed').textContent = original ? `Original  ${original.speed.toFixed(3)} m/s` : '';
+    const speeds = graphSeries(run, b => b.speed).filter(p => p.t <= sample.simulationTime + 1e-8);
+    const peak = Math.max(.001, ...speeds.map(p => p.v));
+    const span = Math.max(1, sample.simulationTime);
+    el('speed-trace').setAttribute('points', speeds.map(p => `${(p.t / span * 110).toFixed(1)},${(36 - p.v / peak * 33).toFixed(1)}`).join(' '));
+  }
   el('readout').textContent = body ? `x ${body.position.x.toFixed(3)} m    y ${body.position.y.toFixed(3)} m    z ${body.position.z.toFixed(3)} m    speed ${body.speed.toFixed(3)} m/s    spin ${Math.hypot(body.angularVelocity.x, body.angularVelocity.y, body.angularVelocity.z).toFixed(3)} rad/s` : 'No object selected. Add a body to start measuring.';
   el('mechanisms').textContent = sample.mechanisms ? [...sample.mechanisms.connections.filter(c => c.effort !== 0).map(c => `${c.id}: ${c.effort.toFixed(3)} ${bench.scene.constraints.find(j => j.id === c.id)?.type === 'hinge' ? 'N·m' : 'N'}, ${c.power.toFixed(3)} W`), ...sample.mechanisms.fans.map(f => `${f.id}: shaft ${f.angularVelocity.toFixed(2)} rad/s, thrust ${f.thrust.toFixed(3)} N, shaft load ${f.shaftPower.toFixed(3)} W, wake budget ${f.availablePower.toFixed(3)} W`)].join(' · ') : '';
   el('energy').textContent = `Kinetic ${sample.kineticEnergy.toFixed(3)} J (translation + rotation). Potential (gravity + spring) ${sample.potentialEnergy.toFixed(3)} J. Momentum (${sample.momentum.x.toFixed(3)}, ${sample.momentum.y.toFixed(3)}, ${sample.momentum.z.toFixed(3)}) kg·m/s. External forces may change these totals.`;
+  if (el('analysis').hidden) { inputUI?.sync(); return; }
   const baseline = bench.experiment.baseline, a = graphSeries(run), b = baseline ? graphSeries(baseline.run) : [];
   const points = [...a, ...b], end = Math.max(1, ...points.map(p => p.t));
-  let min = Math.min(0, ...points.map(p => p.v)), max = Math.max(1, ...points.map(p => p.v));
-  const pad = (max - min) * .08; min -= pad; max += pad;
-  const x = (t: number) => 62 + t / end * 575, y = (v: number) => 158 - (v - min) / (max - min) * 140;
-  const graph = el('graph'); graph.replaceChildren();
+  let min = Math.min(0, ...points.map(p => p.v)), max = Math.max(.01, ...points.map(p => p.v));
+  const pad = (max - min) * .08; if (min < 0) min -= pad; max += pad;
+  const width = Math.min(660, Math.max(300, el('graph').clientWidth));
+  const x = (t: number) => 62 + t / end * (width - 85), y = (v: number) => 158 - (v - min) / (max - min) * 140;
+  const graph = el('graph'); graph.setAttribute('viewBox', `0 0 ${width} 200`); graph.replaceChildren();
   graph.append(svgNode('title', {}, `${el<HTMLSelectElement>('metric').selectedOptions[0].text} versus simulation time for ${selection()?.label ?? 'selected object'}`));
   for (let i = 0; i <= 4; i++) { const t = end * i / 4, value = min + (max - min) * i / 4;
-    graph.append(svgNode('line', { x1: '62', x2: '637', y1: String(y(value)), y2: String(y(value)), class: 'graph-grid' }),
+    graph.append(svgNode('line', { x1: '62', x2: String(width - 23), y1: String(y(value)), y2: String(y(value)), class: 'graph-grid' }),
       svgNode('text', { x: '52', y: String(y(value) + 4), 'text-anchor': 'end' }, value.toFixed(2)),
       svgNode('text', { x: String(x(t)), y: '180', 'text-anchor': 'middle' }, t.toFixed(1)));
   }
-  graph.append(svgNode('text', { x: '350', y: '198', 'text-anchor': 'middle' }, 'Simulation time (s)'));
+  graph.append(svgNode('text', { x: String(width / 2 + 20), y: '198', 'text-anchor': 'middle' }, 'Simulation time (s)'));
   for (const [data, cls] of [[a, 'current-line'], [b, 'baseline-line']] as const) if (data.length) graph.append(svgNode('path', { d: data.map((p, i) => `${i ? 'L' : 'M'}${x(p.t)},${y(p.v)}`).join(' '), class: cls }));
   el('comparison').textContent = baseline ? `Solid: current. Dashed: ${baseline.name}, retained baseline. Both start at 0 s; no extrapolation beyond recorded data.${!b.length ? ' Selected object is absent from the baseline.' : ''}` : 'Solid: current version. Keep a baseline before editing to compare measured outcomes.';
   const rows = run.samples.slice(-8).flatMap(s => { const b = s.bodies.find(b => b.objectId === selectedId); if (!b) return []; const tr = document.createElement('tr');
@@ -166,10 +190,18 @@ function download(name: string, content: string, type: string): void {
 function rotationValue(x: number, y: number, z: number) { const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x * Math.PI / 180, y * Math.PI / 180, z * Math.PI / 180, 'XYZ')); return { x: q.x, y: q.y, z: q.z, w: q.w }; }
 function edit(operations: Operation[], description: string): void { bench.edit({ ...bench.commandContext, operations }, description); }
 el('play').onclick = () => act(() => bench.play());
-el('pause').onclick = () => act(() => { bench.pause(); bench.capture(); });
-el('step').onclick = () => act(() => { bench.pause(); bench.tick(); bench.capture(); });
-el('reset').onclick = () => act(() => { bench.reset(); bench.notice = 'Reset to the selected setup. Previous recorded version retained.'; });
+el('pause').onclick = () => act(() => { playbackRevision++; bench.pause(); bench.capture(); });
+function stepOnce(): void { playbackRevision++; bench.pause(); bench.tick(); bench.capture(); }
+el('step').onclick = () => act(stepOnce);
+el('reset').onclick = () => act(() => { playbackRevision++; bench.reset(); bench.notice = 'Reset to the selected setup. Previous recorded version retained.'; });
 el('fit').onclick = () => { fit(); draw(); };
+el('moon').onclick = () => { void handleAssistant('Compare with Moon gravity'); };
+el('speed-meter').onclick = () => {
+  el<HTMLSelectElement>('metric').value = 'speed';
+  el('show-analysis').click();
+  el('close-analysis').focus({ preventScroll: true });
+};
+el('close-analysis').onclick = () => { el('show-analysis').click(); el('speed-meter').focus({ preventScroll: true }); };
 el('show-analysis').onclick = () => { const panel = el('analysis'); panel.hidden = !panel.hidden; el('show-analysis').setAttribute('aria-expanded', String(!panel.hidden)); panels(); };
 function transformMode(mode: 'translate' | 'rotate' | 'scale'): void { viewport.transform.setMode(mode); for (const item of ['translate', 'rotate', 'scale']) el(item).setAttribute('aria-pressed', String(item === mode)); }
 for (const mode of ['translate', 'rotate', 'scale'] as const) el(mode).onclick = () => transformMode(mode);
@@ -231,9 +263,8 @@ function assistantExample(name: string): Scene {
   const key = match && aliases[match[1]!.toLowerCase()]; check(key, 'I do not have that built-in example. Describe the custom system and I can request a reviewed AI proposal.');
   return EXAMPLES[key]();
 }
-async function assistantSay(text: string, spoken = text): Promise<void> {
+async function assistantSay(text: string): Promise<void> {
   assistant.say(text);
-  if (voice.isActive) await voice.speak(spoken);
 }
 /** Make the conversation spatial: a reviewed change appears as ghosts/arrows and a note until yes or cancel. */
 let lastProposal: { id: string; text: string } | undefined, appliedNote: ReturnType<typeof setTimeout> | undefined;
@@ -263,14 +294,12 @@ async function presentAssistantReply(response: AssistantReply, turn: number): Pr
   if (response.reviewRequired && !inputUI?.active && canApplyDirectly(operations)) {
     const acknowledgement = describeApplied(bench.physics.currentScene(), operations);
     await assistantActions.handle('yes');
-    if (turn === assistantTurn) await assistantSay([acknowledgement, ...response.changes, 'Say undo to go back.'].join('\n'), `${acknowledgement} Say undo to go back.`);
+    if (turn === assistantTurn) await assistantSay([acknowledgement, ...response.changes, 'Say undo to go back.'].join('\n'));
     return;
   }
   const confirmation = response.reviewRequired ? 'Say yes to apply, or cancel.' : '';
   const detail = [response.message, ...response.changes, confirmation].filter(Boolean).join('\n');
-  const spoken = [response.message, ...response.changes.slice(0, 2)].filter(Boolean).join(' ');
-  const brief = spoken.length <= 350 ? spoken : `${spoken.slice(0, 300).replace(/\s+\S*$/, '')}. The full details are in the conversation.`;
-  await assistantSay(detail, [brief, confirmation].filter(Boolean).join(' '));
+  await assistantSay(detail);
 }
 async function receiveAssistantPhoto(file: File): Promise<void> {
   clearConversationMarks();
@@ -284,7 +313,7 @@ async function receiveAssistantPhoto(file: File): Promise<void> {
     if (epoch === photoEpoch && turn === assistantTurn) {
       checkingPhoto = false;
       const message = cause instanceof Error ? cause.message : String(cause); assistant.error(message);
-      if (voice.isActive) await voice.speak(message); voice.setThinking(false);
+      voice.setThinking(false);
     }
   }
 }
@@ -299,18 +328,21 @@ async function buildUploadedPhoto(): Promise<void> {
     const response = await assistantActions.handle('interpret my photo');
     if (turn === assistantTurn) { voice.setThinking(true); await presentAssistantReply(response, turn); }
   } catch (cause) {
-    if (turn === assistantTurn) { const message = cause instanceof Error ? cause.message : String(cause); assistant.error(message); if (voice.isActive) await voice.speak(message); }
+    if (turn === assistantTurn) { const message = cause instanceof Error ? cause.message : String(cause); assistant.error(message); }
   } finally { if (turn === assistantTurn) { checkingPhoto = false; voice.setThinking(false); if (!voice.isActive) assistant.setState('idle'); } }
 }
 function compareMeasurements(): string {
   bench.pause(); bench.capture(); const baseline = bench.experiment.baseline;
   check(baseline, 'I need an original measured run first. Ask me to keep a baseline before changing the experiment.');
-  const time = Math.min(bench.sample.simulationTime, baseline.run.samples.at(-1)!.simulationTime);
+  const times = new Set(baseline.run.samples.map(s => s.simulationTime));
+  const currentTime = bench.sample.simulationTime;
+  const time = bench.selected.run.samples.findLast(s => s.simulationTime <= currentTime && times.has(s.simulationTime))?.simulationTime;
+  check(time !== undefined, 'The two runs have no common measurement time.');
   const before = baseline.run.samples.findLast(sample => sample.simulationTime <= time + 1e-8)?.bodies.find(body => body.objectId === selectedId);
   const after = bench.selected.run.samples.findLast(sample => sample.simulationTime <= time + 1e-8)?.bodies.find(body => body.objectId === selectedId);
   check(before && after, 'The selected part needs samples in both the original and edited runs. Ask me to select a shared part.');
   el('analysis').hidden = false; el('show-analysis').setAttribute('aria-expanded', 'true'); assistantChanged();
-  return `At ${time.toFixed(2)} simulated seconds, ${selection()?.label ?? 'the selected part'} had speed ${before.speed.toFixed(3)} meters per second in the original and ${after.speed.toFixed(3)} in the current run. The plots show the measured baseline and current run.`;
+  return `At ${time.toFixed(3)} simulated seconds, ${selection()?.label ?? 'the selected part'} had speed ${before.speed.toFixed(3)} meters per second in the original and ${after.speed.toFixed(3)} in the current run. The plots show the measured baseline and current run.`;
 }
 async function saveAssistantExperiment(): Promise<void> {
   check(!inputUI?.active, 'Confirm or cancel the preview before saving.');
@@ -357,7 +389,7 @@ async function handleAssistant(text: string): Promise<void> {
     const response = await assistantActions.handle(cancel ? 'cancel' : text);
     if (cancel) { el<HTMLDialogElement>('source-dialog').close(); assistantChanged(); }
     await presentAssistantReply(response, turn);
-  } catch (cause) { if (turn === assistantTurn) { const message = cause instanceof Error ? cause.message : String(cause); assistant.error(message); if (voice.isActive) await voice.speak(message); } }
+  } catch (cause) { if (turn === assistantTurn) { const message = cause instanceof Error ? cause.message : String(cause); assistant.error(message); } }
   finally { if (turn === assistantTurn) { checkingPhoto = false; voice.setThinking(false); if (!voice.isActive) assistant.setState('idle'); } }
 }
 /**
@@ -369,44 +401,50 @@ function warmSolver(scene: Scene): void {
   let copy: Physics | undefined;
   try { copy = new Physics(scene); for (let i = 0; i < 24; i++) copy.step(); } catch { /* best effort only */ } finally { copy?.free(); }
 }
-async function runAssistantScene(): Promise<string> {
+let playbackRevision = 0;
+async function runAssistantScene(seconds?: number): Promise<string> {
+  const playback = playbackRevision;
+  if (seconds !== undefined) seconds = Math.round(seconds / DT) * DT;
+  if (seconds !== undefined) check(bench.physics.time + seconds <= LIMITS.seconds + 1e-8, 'Reset first or choose a duration that fits within 30 seconds.');
   check(!inputUI?.active, 'Confirm the preview before running.'); check(bench.scene.objects.length > 0, 'Tell me what to build first, or say show me what you can do.');
   bench.resumeLive(); el<HTMLDialogElement>('source-dialog').close(); assistantChanged();
   const context = bench.contextToken, turn = assistantTurn; await warmupRendering(draw, () => new Promise(resolve => requestAnimationFrame(resolve)), AbortSignal.timeout(9000), () => !!document.querySelector('.viewport-wrap.reveal'));
   check(turn === assistantTurn && bench.contextToken === context && !document.hidden, 'The request changed or was stopped before the run began.');
+  if (playback !== playbackRevision) return 'Playback changed.';
   warmSolver(bench.physics.currentScene());
-  const started = performance.now(), initialTime = bench.physics.time; bench.play(); assistantChanged();
-  while (bench.physics.time < initialTime + .15) {
+  const started = performance.now(), initialTime = bench.physics.time; bench.play(seconds); assistantChanged();
+  while (bench.physics.time < initialTime + Math.min(.15, seconds ?? .15) - 1e-8) {
+    if (playback !== playbackRevision) return 'Playback changed.';
     check(turn === assistantTurn && bench.contextToken === context && bench.running && !document.hidden, 'The solver paused before the run was established. Your experiment is retained.');
     check(performance.now() - started < 3000, 'The solver has not advanced on this device. Your experiment is retained.');
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  return 'The real simulation is running. Say pause, keep a baseline, or compare.';
+  return seconds ? `Timed run to ${(initialTime + seconds).toFixed(3)} s. Select the speed readout to inspect the data.` : 'Running. You can pause, keep a baseline or compare runs.';
 }
 
 function startAssistant(): void {
-  let greeting = false;
   assistant = initAssistantPanel({
-    onStart: () => { assistant.open(); greeting = true; voice.start(); },
-    onStop: async () => { assistant.interrupt(); clearConversationMarks(); greeting = false; assistantTurn++; checkingPhoto = false; automaticPhotoEpoch = 0; photoEpoch++; voice.stop(); await assistantActions.handle('cancel'); el<HTMLDialogElement>('source-dialog').close(); bench.pause(); bench.capture(); assistantChanged(); assistant.setState('idle'); assistant.say('Stopped. Your work is retained.'); },
+    onStart: () => { assistant.open(); if (voice.isActive) voice.stop(); else voice.start(); },
+    onStop: async () => { assistant.hearing(false); clearConversationMarks(); assistantTurn++; checkingPhoto = false; automaticPhotoEpoch = 0; photoEpoch++; voice.stop(); await assistantActions.handle('cancel'); el<HTMLDialogElement>('source-dialog').close(); bench.pause(); bench.capture(); assistantChanged(); assistant.setState('idle'); assistant.say('Stopped. Your work is retained.'); },
     isVoiceActive: () => voice?.isActive ?? false,
     onSend: text => handleAssistant(text),
     onPhoto: file => receiveAssistantPhoto(file),
   });
   voice = new VoiceSession({
     onHearing: active => assistant.hearing(active),
-    onWord: () => assistant.word(),
+    onInterim: text => {
+      const field = el<HTMLInputElement>('assistant-text');
+      field.placeholder = text || (bench.scene.objects.length ? 'Ask about a part or change it' : 'Try “Create a ramp and ball”');
+      el('assistant-state').textContent = text ? 'Hearing you…' : voice.isActive ? 'Listening' : 'Mic off';
+    },
     onTranscript: text => handleAssistant(text),
     onState: state => {
       assistant.setState(state, checkingPhoto ? 'Checking the drawing. You can say cancel while it builds.' : '');
-      if (state === 'listening' && greeting) {
-        greeting = false;
-        void assistantSay(checkingPhoto ? 'I am building from your drawing. You can say cancel while it builds.' : inputUI?.hasDrawing ? 'Your drawing is ready. Ask me to build it into a physics model.' : bench.scene.objects.length ? 'I am here. What would you like to change in your model?' : 'Hi, I am Nox. Show me a drawing, then ask me to build it into a physics model.').finally(() => voice.setThinking(false));
-      }
     },
     onError: message => assistant.error(message),
   });
   assistantActions = new AssistantActions({
+    measure: text => readPhysics(text, bench.scene, bench.sample, selectedId),
     demo: async topic => {
       demoController?.abort(); const controller = new AbortController(); demoController = controller;
       try {
@@ -421,10 +459,11 @@ function startAssistant(): void {
       }
       finally { if (demoController === controller) demoController = undefined; }
     },
-    create: async name => {
+    create: async (name, seconds) => {
       const scene = name === 'ramp-ball' ? rampBall() : assistantExample(name);
-      assistantScene(scene); await runAssistantScene();
-      return 'I built ' + scene.name + ' locally with declared physical defaults. It is running. Tell me what to change.';
+      assistantScene(scene); const result = await runAssistantScene(seconds);
+      if (seconds) return result;
+      return bench.running ? `${scene.name} is running with default settings.` : `${scene.name} is paused.`;
     },
     run: runAssistantScene,
     pause: () => { bench.pause(); bench.capture(); assistantChanged(); return `Paused at ${bench.sample.simulationTime.toFixed(2)} simulated seconds.`; },
@@ -435,7 +474,24 @@ function startAssistant(): void {
       return 'I restored the previous version. All versions are retained.';
     },
     baseline: () => { bench.pause(); bench.capture(); check(bench.selected.run.samples.length > 1, 'Run the experiment first so I can retain a measured baseline.'); bench.pinBaseline(); assistantChanged(); return `I kept the original run through ${bench.sample.simulationTime.toFixed(2)} simulated seconds as your baseline. Tell me what to change.`; },
+    step: () => {
+      check(bench.scene.objects.length > 0, 'Create an experiment first.');
+      stepOnce(); assistantChanged();
+      return `Advanced one solver step to ${bench.sample.simulationTime.toFixed(3)} s.`;
+    },
+    measurements: () => {
+      check(bench.scene.objects.length > 0, 'Create an experiment first.');
+      if (el('analysis').hidden) el('show-analysis').click();
+      return 'Showing recorded motion for the selected part.';
+    },
     compare: compareMeasurements,
+    moon: async () => {
+      check(!inputUI?.active, 'Confirm or cancel your preview first.');
+      const seconds = bench.prepareMoonRun();
+      const status = await runAssistantScene(seconds);
+      if (!bench.running) return status;
+      return `Same start, Moon gravity. The gold outline tracks the original for ${seconds.toFixed(3)} s. Ask “compare” for both speeds.`;
+    },
     save: async () => { await saveAssistantExperiment(); return 'Saved in this browser, including the experiment, versions, baseline and runtime checkpoint. It will reopen paused.'; },
     source: () => { const source = bench.experiment.source; return source ? `This experiment came from a ${source.kind === 'photo' ? 'paper photo' : 'drawing'}. ${source.notes}\n${source.explanations.join('\n')}` : `This experiment has no drawing source. ${bench.scene.assumptions.join(' ')}`; },
     select: name => {
@@ -453,7 +509,7 @@ function startAssistant(): void {
       if (applied) { draw(); viewport.annotate(applied.id, `Applied · ${applied.text}`); clearTimeout(appliedNote); appliedNote = setTimeout(() => viewport.clearNote(), 3200); }
       return message;
     },
-    cancel: () => { lastProposal = undefined; assistant.interrupt(); clearConversationMarks(); checkingPhoto = false; automaticPhotoEpoch = 0; demoController?.abort(); inputUI!.cancelWords(); return 'Cancelled. Valid experiments and saved work are retained.'; },
+    cancel: () => { lastProposal = undefined; assistant.hearing(false); clearConversationMarks(); checkingPhoto = false; automaticPhotoEpoch = 0; demoController?.abort(); inputUI!.cancelWords(); return 'Cancelled. Valid experiments and saved work are retained.'; },
     hasDrawing: () => inputUI!.hasDrawing,
     interpret: async instruction => {
       automaticPhotoEpoch = ++photoEpoch; checkingPhoto = true;
@@ -464,7 +520,7 @@ function startAssistant(): void {
       return pending;
     },
   });
-  document.addEventListener('nox:talk', () => { assistant.open(); greeting = !voice.isActive; if (!voice.isActive) voice.start(); });
+  document.addEventListener('nox:talk', () => { assistant.open(); if (!voice.isActive) el('assistant-start').click(); });
   judgeAccessReady = unlockJudgeLink(new URL(location.href), url => history.replaceState(history.state, '', url));
   void judgeAccessReady.catch(cause => assistant.error(cause instanceof Error ? cause.message : 'Live judge access could not be unlocked.'));
   window.addEventListener('pagehide', () => { demoController?.abort(); voice.dispose(); }, { once: true });
@@ -532,6 +588,10 @@ async function start(): Promise<void> {
     });
     initShell({ openSource: () => inputUI?.openSource() });
     startAssistant();
+    if (bench.scene.objects.length) {
+      assistant.setSceneAvailable(true);
+      assistant.say('Reopened your saved experiment. Playback is paused.');
+    }
     fit(); refresh(); document.body.dataset.ready = 'ready'; requestAnimationFrame(frame);
   } catch (e) {
     error(e); el('message').textContent = 'Nox could not start. Reload to retry; saved work is retained.';

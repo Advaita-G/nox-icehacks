@@ -1,3 +1,4 @@
+import { matchingParts } from '../assistant/measure.ts';
 import { Euler, Quaternion } from 'three';
 import { parseTyped } from '../../packages/input/src/commands/typed.ts';
 import type { IntentNumber } from '../../packages/input/src/contract/types.ts';
@@ -12,7 +13,24 @@ function value(change: IntentNumber | undefined, current: number): number {
   if ('delta' in change) return current + change.delta;
   return change.absolute;
 }
+const numbers = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
+function massCommand(input: string, scene: Scene, selected: string): Operation | undefined {
+  const text = input.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:(?:can|would|could) you )?(?:please )?/, '');
+  const match = /^(?:set|change|make) (.+?) (\d+(?:\.\d+)?|\.\d+|[a-z]+)\s*(kilograms?|kg|grams?|g)$/.exec(text);
+  if (!match) return undefined;
+  const name = match[1]!.replace(/ (?:to|equal to)$/, '').replace(/^(?:the )?mass of /, '').replace(/(?:['’]s)? mass$/, '');
+  const value = Number.isNaN(Number(match[2])) ? numbers.indexOf(match[2]!) : Number(match[2]);
+  const kg = /^g/.test(match[3]!) ? value / 1000 : value;
+  check(kg > 0 && Number.isFinite(kg), 'Use a positive mass, such as 2 kg.');
+  const parts = matchingParts(scene, name, selected);
+  check(parts.length === 1, parts.length ? 'More than one part matches. Select one first.' : 'Select a part or use its name from Parts.');
+  check(!parts[0]!.fixed, 'A fixed part cannot move. Choose a dynamic part.');
+  return { type: 'set-property', id: parts[0]!.id, property: 'mass', value: kg };
+}
+
 export function manualCommand(input: string, scene: Scene, selectedId: string, requestId: string): CommandProposal | undefined {
+  const mass = massCommand(input, scene, selectedId);
+  if (mass) return { requestId, status: 'proposed', operations: [mass], summary: [`Manual command: ${input.trim()}`], questions: [], message: '' };
   const parsed = parseTyped(input, requestId); if (!parsed.ok) return undefined;
   const intent = parsed.intent, operations: Operation[] = [];
   for (const op of intent.ops) {

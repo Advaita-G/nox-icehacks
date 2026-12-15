@@ -1,18 +1,26 @@
 # Nox
 
-Turn a sketch into a 3D physics experiment. Change the setup by voice or keyboard, run it again, and compare the motion.
+Build a 3D physics experiment from a sketch or a command. Change one variable and compare the motion with the original run.
 
 [Open Nox](https://nox-icehacks.vercel.app) · [Watch the original 76-second demo](https://youtu.be/wTUoFWWepdk) · [Demo files and captions](https://github.com/Advaita-G/nox-icehacks/releases/tag/final-film-2026-11-15)
 
 Built for IceHacks by **Advaita Gupta** (physics workbench, measurements and recovery) and **Juwon** (sketch interpretation, voice and editor). We shared integration and testing.
 
-## Try it without a model
+## Try the same ramp under two gravities
 
-1. Tap **Nox**, then use **Keyboard** or speak. Ask “Create a ramp and ball.”
-2. Run the simulation. Select the ball to see how its motion changes over time.
-3. Ask “Show me what you can do” for a spring experiment that compares two runs.
+1. Open **Try the ramp**. The ball starts from rest and rolls for two simulated seconds. The dots mark its recorded positions.
+2. Choose **Compare Moon gravity**. Nox keeps the original run, restores the starting setup and changes gravity from 9.81 to 1.62 m/s² downward. The gold wireframe follows the original ball.
+3. Select the speed readout or ask **“Compare”**. In the default scene, the ball reached **4.432 m/s** and **0.732 m/s** respectively at 2.000 s. These numbers come from Rapier. They describe this simulated ramp.
 
-These examples use local geometry and the real solver. For your own sketch, upload a simple drawing without personal information. The external model estimates missing measurements and may ask a question. Its free quota can run out.
+The demo runs locally without a model, microphone or account. [The test](tests/physics-conversation.test.mjs) checks both starting poses, the final tick and the retained baseline.
+
+## Speak or type
+
+Use **Talk to Nox** or **Type instead**. Nox replies on screen. Voice is opt-in and may use your browser’s online recognition service. A partial transcript never executes a command.
+
+Try “Create a pendulum”, “Pause”, “Step forward”, “Run for two seconds”, “How fast is it?” or “Show me the graph”. An ordinary edit such as “Set the ball’s mass to two kilograms” creates a version from the visible state. Use “Undo” to return to the previous version. **Save** stores the experiment in this browser and reopens it paused.
+
+For a custom sketch, add a drawing without personal information. The external model estimates missing measurements and may ask a question. Its free quota can run out.
 
 ## Does a drawn ramp actually work?
 
@@ -61,8 +69,8 @@ Use the root app for Nox's 3D interface. The standalone input-package UI is a pr
 
 | Layer | Implementation |
 | --- | --- |
-| Voice room and drawings | Nox starts the conversation; contextual camera/upload, drop/paste and optional keyboard feed shared input modules that retain source identity. |
-| Interpretation and edits | Picture uploads start source-aware interpretation automatically. Metric geometry and model-proposed degree rotations/supports compile to validated physics. Clear reversible edits apply and acknowledge; ambiguous/destructive/mechanism changes retain question/review paths. Versions support local spoken undo. |
+| Input | Typed requests and final speech transcripts use one command handler. Camera, upload, drop and paste retain the drawing identity. |
+| Interpretation and edits | Picture uploads start source-aware interpretation automatically. Metric geometry and model-proposed degree rotations/supports compile to validated physics. Clear reversible edits apply and acknowledge; ambiguous/destructive/mechanism changes retain question/review paths. Versions support local undo. |
 | Physics and rendering | Rapier3D 0.21.0 advances rigid bodies at 120 fixed steps/s. Three.js 0.186.0 renders the same geometry used for collision. |
 | Measurement and recovery | Selected-body samples drive plots; baseline, versions, source and checkpoints survive Save/reload and portable export. |
 

@@ -25,7 +25,20 @@ with sync_playwright() as playwright:
             page.route('**/api/command', block_inference)
             page.goto(args.url, wait_until='networkidle')
             page.wait_for_function("document.body.dataset.ready === 'ready'")
-            page.locator('#assistant-keyboard').click()
+            page.locator('#demo').click()
+            page.wait_for_function("document.querySelector('#clock').textContent === '2.000 s'")
+            original = page.locator('#speed-value').inner_text()
+            page.locator('#moon').click()
+            page.wait_for_function("document.querySelector('#clock').textContent === '2.000 s' && !document.querySelector('#reference-speed').hidden")
+            assert original in page.locator('#reference-speed').inner_text()
+            assert float(page.locator('#speed-value').inner_text().split()[0]) < float(original.split()[0])
+            page.locator('#save').click()
+            page.wait_for_function("document.querySelector('#message').textContent.includes('Saved in this browser')")
+            page.reload()
+            page.locator('#speed-meter').wait_for()
+            assert original in page.locator('#reference-speed').inner_text()
+            assert page.locator('#mode').inner_text() == 'Paused'
+            row['reopened'] = page.locator('#speed-meter').inner_text()
             page.locator('#assistant-text').fill('show me what you can do')
             page.locator('#assistant-text').press('Enter')
             page.wait_for_function("document.querySelector('#assistant-panel').dataset.state === 'thinking'")
@@ -37,12 +50,12 @@ with sync_playwright() as playwright:
                 'state': page.locator('#assistant-panel').get_attribute('data-state'),
                 'label': page.locator('#assistant-state').inner_text(),
                 'stopHidden': page.locator('#assistant-stop').is_hidden(),
-                'roll': page.locator('.nox-ball').evaluate('(el) => getComputedStyle(el).animationName'),
+                'mic': page.locator('#assistant-start').get_attribute('aria-pressed'),
                 'clock': page.locator('#clock').inner_text(),
             }
             assert row['after']['state'] == 'idle', row['after']
             assert row['after']['label'] == 'Click to speak', row['after']
-            assert row['after']['stopHidden'] and row['after']['roll'] == 'none', row['after']
+            assert row['after']['stopHidden'] and row['after']['mic'] == 'false', row['after']
             page.wait_for_timeout(600)
             assert page.locator('#clock').inner_text() == row['after']['clock'], 'Stopped clock advanced'
             page.locator('#assistant-text').fill('make a ramp with a ball')

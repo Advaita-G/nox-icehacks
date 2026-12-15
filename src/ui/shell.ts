@@ -34,7 +34,9 @@ export function initShell(_host?: { openSource(): void }): void {
   const status = document.createElement('div'); status.className = 'hud-status';
   status.append(el('message'), el('error'), el('retry')); header.querySelector('.workspace-label')!.after(status);
   const tools = document.createElement('button'); tools.id = 'toggle-tools'; tools.type = 'button'; tools.className = 'tools-toggle'; tools.textContent = 'Tools';
-  tools.setAttribute('aria-expanded', 'false'); tools.setAttribute('aria-controls', 'hud-rail library-drawer parts-drawer'); header.append(tools);
+  tools.setAttribute('aria-expanded', 'false'); tools.setAttribute('aria-controls', 'hud-rail library-drawer parts-drawer'); header.append(el('save'), tools);
+  header.querySelector('h1')!.after(el('scene-title'));
+  el('play').textContent = 'Run';
 
   // The Tools rail retains drawing, source, drawers, measurements and voice controls.
   const rail = document.createElement('nav'); rail.id = 'hud-rail'; rail.setAttribute('aria-label', 'Nox tools');

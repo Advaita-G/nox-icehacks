@@ -1,4 +1,4 @@
-export type AssistantState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error';
+export type AssistantState = 'idle' | 'listening' | 'thinking' | 'error';
 export interface AssistantPanelHost {
   onStart(): void | Promise<void>;
   onStop(): void | Promise<void>;
@@ -12,14 +12,14 @@ export function initAssistantPanel(host: AssistantPanelHost) {
   if (!stage) throw new Error('The Nox stage is not ready.');
   const panel = document.createElement('section');
   panel.id = 'assistant-panel'; panel.className = 'assistant-panel';
-  panel.setAttribute('aria-label', 'Nox voice assistant'); panel.dataset.state = 'idle';
+  panel.setAttribute('aria-label', 'Nox physics assistant'); panel.dataset.state = 'idle';
   panel.innerHTML = [
-    '<div class="assistant-presence"><button id="assistant-start" class="nox-presence" type="button" aria-label="Speak to Nox" aria-describedby="assistant-state"><span class="nox-figure"><span id="assistant-title" class="nox-wordmark">Nox</span><span class="nox-mark" aria-hidden="true"><span class="nox-incline"><span class="nox-ground"><span class="nox-trace"></span></span><span class="nox-ball"><i></i></span></span></span></span></button><span id="assistant-state" class="assistant-state" role="status" aria-live="polite">Click to speak</span><p class="assistant-hint">Say “make a ramp with a ball”, or show me a drawing.</p></div>',
+    '<div class="assistant-presence"><button id="assistant-start" class="nox-presence" type="button" aria-label="Speak to Nox" aria-describedby="assistant-state"></button><span id="assistant-state" class="assistant-state" role="status" aria-live="polite">Click to speak</span><p class="assistant-hint"><strong>What should we simulate?</strong>Try “Create a pendulum” or add a drawing. Nox replies in text.</p></div>',
     '<div class="assistant-conversation"><p id="assistant-caption" class="assistant-caption" aria-live="polite" hidden></p><p id="assistant-detail" class="assistant-detail" hidden></p></div>',
-    '<div class="assistant-session"><div class="assistant-photo-actions"><label class="assistant-file assistant-camera" title="Take a picture of your drawing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l1.5-2h5L16 5h4v15H4V5z"/><circle cx="12" cy="12" r="4"/></svg><span>Camera</span><input id="assistant-camera" class="visually-hidden" type="file" accept="image/*" capture="environment"></label><label class="assistant-file" title="Add a drawing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add drawing</span><input id="assistant-upload" class="visually-hidden" type="file" accept="image/*"></label></div><button id="assistant-stop" type="button" aria-label="Stop listening"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button></div>',
+    '<div class="assistant-session"><div class="assistant-photo-actions"><label class="assistant-file assistant-camera" title="Take a picture of your drawing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l1.5-2h5L16 5h4v15H4V5z"/><circle cx="12" cy="12" r="4"/></svg><span>Camera</span><input id="assistant-camera" class="visually-hidden" type="file" accept="image/*" capture="environment"></label><label class="assistant-file" title="Add a drawing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add drawing</span><input id="assistant-upload" class="visually-hidden" type="file" accept="image/*"></label></div><button id="assistant-stop" type="button" aria-label="Stop voice and pause the experiment"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button></div>',
     '<p id="assistant-photo-help" class="assistant-photo-help">Drop or paste a drawing. Avoid personal or confidential information.</p>',
     '<div class="assistant-options"><button id="assistant-keyboard" type="button" aria-label="Use keyboard" aria-controls="assistant-compose" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 10h1m3 0h1m3 0h1m3 0h0M6 13h1m3 0h1m3 0h1m3 0h0M7 16h10"/></svg><span class="visually-hidden">Use keyboard</span></button><details class="assistant-history"><summary aria-label="Conversation history">Conversation</summary><ol id="assistant-transcript" role="log" aria-label="Recent conversation" aria-live="off" tabindex="0"></ol></details></div>',
-    '<form id="assistant-compose" class="assistant-compose" hidden><label for="assistant-text" class="visually-hidden">Talk to Nox by typing</label><input id="assistant-text" type="text" placeholder="Tell Nox what to build…" autocomplete="off" maxlength="4000"><button type="submit" aria-label="Send request">Send</button></form>'
+    '<form id="assistant-compose" class="assistant-compose" hidden><label for="assistant-text" class="visually-hidden">Talk to Nox by typing</label><input id="assistant-text" type="text" placeholder="Try “Create a ramp and ball”" autocomplete="off" maxlength="4000"><button type="submit" aria-label="Send request">Send</button></form>'
   ].join('');
   stage.append(panel);
   const workspace = stage.closest<HTMLElement>('.workspace') ?? stage;
@@ -39,20 +39,33 @@ export function initAssistantPanel(host: AssistantPanelHost) {
   if (source) sourceWatch.observe(source, { attributes: true, attributeFilter: ['open'] });
   const back = source?.querySelector<HTMLButtonElement>('#close-source');
   if (back) { back.textContent = 'Back to Nox'; back.setAttribute('aria-label', 'Close drawing and return to Nox'); }
-  function room(next: 'arrival' | 'conversation' | 'checking' | 'experiment'): void { document.body.dataset.room = next; syncInert(); measure(); }
+  const history = panel.querySelector('details')!;
+  const desktop = matchMedia('(min-width: 960px)');
+  const syncHistory = () => { history.open = desktop.matches && document.body.dataset.room === 'experiment'; };
+  desktop.addEventListener('change', syncHistory);
+  function room(next: 'arrival' | 'conversation' | 'checking' | 'experiment'): void {
+    if (document.body.dataset.room !== next) {
+      document.body.dataset.room = next;
+      syncHistory();
+      if (next === 'experiment') {
+        form.hidden = false;
+        keyboard.setAttribute('aria-expanded', 'true');
+        input.placeholder = 'Ask about a part or change it';
+      }
+    }
+    syncInert(); measure();
+  }
   room('arrival'); size?.observe(panel);
-  const labels: Record<AssistantState, string> = { idle: 'Click to speak', listening: 'Listening', thinking: 'Working on it', speaking: 'Nox is speaking', error: 'Let’s try that again' };
-  let wordFallback: ReturnType<typeof setTimeout> | undefined;
+  const labels: Record<AssistantState, string> = { idle: 'Click to speak', listening: 'Listening', thinking: 'Working on it', error: 'Let’s try that again' };
   function setState(next: AssistantState, explanation = ''): void {
     state = next; panel.dataset.state = next;
-    const active = host.isVoiceActive?.() ?? (next === 'listening' || next === 'speaking');
+    const active = host.isVoiceActive?.() ?? (next === 'listening');
     status.textContent = next === 'thinking' && panel.dataset.photo === 'checking' ? 'Reading your drawing' : next === 'idle' && active ? 'In conversation' : labels[next];
     detail.textContent = explanation; detail.hidden = !explanation;
-    start.disabled = starting || active;
+    start.disabled = starting || next === 'thinking';
+    start.setAttribute('aria-pressed', String(active));
+    start.setAttribute('aria-label', active ? 'Turn off microphone' : 'Speak to Nox');
     stop.hidden = !active && next !== 'thinking' && panel.dataset.photo !== 'checking';
-    // Some voices never report word boundaries; then a plain speaking cadence marks the state, not individual words.
-    if (next === 'speaking' && !wordFallback && !panel.dataset.cadence) wordFallback = setTimeout(() => { wordFallback = undefined; if (panel.dataset.state === 'speaking') panel.dataset.cadence = 'true'; }, 700);
-    if (next !== 'speaking') { clearTimeout(wordFallback); wordFallback = undefined; delete panel.dataset.cadence; }
   }
   function open(): void { if (document.body.dataset.room === 'arrival') room('conversation'); }
   function append(role: 'user' | 'assistant', text: string, failed = false): void {
@@ -98,7 +111,8 @@ export function initAssistantPanel(host: AssistantPanelHost) {
   document.addEventListener('paste', paste); stage.addEventListener('dragover', dragover); stage.addEventListener('drop', drop);
   start.onclick = async () => {
     if (starting || start.disabled) return;
-    open(); starting = true; start.disabled = true;
+    open(); form.hidden = false; keyboard.setAttribute('aria-expanded', 'true');
+    starting = true; start.disabled = true;
     try { await host.onStart(); } catch (cause) { failure(cause); }
     finally { starting = false; setState(state, detail.textContent ?? ''); }
   };
@@ -108,46 +122,23 @@ export function initAssistantPanel(host: AssistantPanelHost) {
     event.preventDefault(); const text = input.value.trim(); if (!text) return; input.value = '';
     try { await host.onSend(text); } catch (cause) { if (!input.value) input.value = text; failure(cause); }
   };
+  const intro = document.querySelector('nox-intro')!.shadowRoot!;
+  intro.querySelector<HTMLButtonElement>('#talk')!.onclick = () => start.click();
+  intro.querySelector<HTMLButtonElement>('#type')!.onclick = () => showKeyboard();
+  intro.querySelector<HTMLButtonElement>('#demo')!.onclick = () => {
+    input.value = 'Create a ramp and run for 2 seconds';
+    form.requestSubmit();
+  };
   function setSceneAvailable(available: boolean): void {
     hasScene = available;
     if (panel.dataset.photo === 'checking' && source?.open) return;
     if (available) room('experiment');
     else if (document.body.dataset.room !== 'arrival' && !source?.open) room('conversation');
   }
-  // Nox's period is a ball on a drawn line. It moves only from real signals: recognizer speech start/end (hearing),
-  // spoken word boundaries (word), request/voice state (data-state) and an explicit stop (interrupt). No level is faked.
-  const ball = panel.querySelector<HTMLElement>('.nox-ball i')!;
-  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.body.dataset.motion === 'paused';
   function hearing(active: boolean): void { if (active) panel.dataset.hearing = 'true'; else delete panel.dataset.hearing; }
-  function word(): void {
-    clearTimeout(wordFallback); wordFallback = undefined; delete panel.dataset.cadence;
-    if (still() || typeof ball.animate !== 'function') return;
-    ball.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-0.11em)', offset: 0.4 }, { transform: 'translateY(0)' }], { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
-  }
-  function interrupt(): void {
-    delete panel.dataset.hearing; delete panel.dataset.cadence; clearTimeout(wordFallback); wordFallback = undefined;
-    if (still() || typeof ball.animate !== 'function') return;
-    ball.getAnimations().forEach(animation => animation.cancel());
-    ball.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(0.14em)', opacity: 0.35, offset: 0.45 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
-  }
-  // Arrival, once: the ground line draws in and the ball drops onto it as Nox's period. Nothing loops afterwards.
-  function arrive(): void {
-    if (still() || typeof ball.animate !== 'function') return;
-    panel.querySelector<HTMLElement>('.nox-ground')!.animate([{ transform: 'scaleX(0)', transformOrigin: '0 50%' }, { transform: 'scaleX(1)', transformOrigin: '0 50%' }], { duration: 520, delay: 120, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' });
-    ball.animate([
-      { transform: 'translateY(-1.4em)', opacity: 0 },
-      { transform: 'translateY(0)', opacity: 1, offset: 0.55, easing: 'cubic-bezier(0.33, 0, 0.67, 0)' },
-      { transform: 'translateY(-0.18em)', offset: 0.74, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
-      { transform: 'translateY(0)', offset: 0.88, easing: 'cubic-bezier(0.33, 0, 0.67, 0)' },
-      { transform: 'translateY(-0.04em)', offset: 0.95 },
-      { transform: 'translateY(0)' },
-    ], { duration: 900, delay: 520, fill: 'backwards' });
-  }
-  if (document.body.dataset.ready === 'ready') arrive();
-  else { const ready = new MutationObserver(() => { if (document.body.dataset.ready === 'ready') { ready.disconnect(); arrive(); } }); ready.observe(document.body, { attributes: true, attributeFilter: ['data-ready'] }); }
   setState('idle');
   return {
-    setState, hearing, word, interrupt, setSceneAvailable, say: (text: string) => append('assistant', text), heard: (text: string) => append('user', text), error, open,
-    destroy: () => { photoSequence++; clearTimeout(wordFallback); size?.disconnect(); sourceWatch.disconnect(); document.removeEventListener('paste', paste); stage.removeEventListener('dragover', dragover); stage.removeEventListener('drop', drop); panel.remove(); workspace.style.removeProperty('--assistant-height'); delete document.body.dataset.room; }
+    setState, hearing, setSceneAvailable, say: (text: string) => append('assistant', text), heard: (text: string) => append('user', text), error, open,
+    destroy: () => { desktop.removeEventListener('change', syncHistory); photoSequence++; size?.disconnect(); sourceWatch.disconnect(); document.removeEventListener('paste', paste); stage.removeEventListener('dragover', dragover); stage.removeEventListener('drop', drop); panel.remove(); workspace.style.removeProperty('--assistant-height'); delete document.body.dataset.room; }
   };
 }
