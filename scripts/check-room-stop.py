@@ -25,6 +25,11 @@ with sync_playwright() as playwright:
             page.route('**/api/command', block_inference)
             page.goto(args.url, wait_until='networkidle')
             page.wait_for_function("document.body.dataset.ready === 'ready'")
+            assert page.locator('nox-intro h1').evaluate('''node => {
+                const dataTransfer = new DataTransfer();
+                dataTransfer.items.add(new File(['invalid'], 'invalid.png', {type:'image/png'}));
+                return !node.dispatchEvent(new DragEvent('dragover', {dataTransfer, bubbles:true, composed:true, cancelable:true}));
+            }'''), 'Dropping an image on the opening must stay inside Nox'
             page.locator('#demo').click()
             page.wait_for_function("document.querySelector('#clock').textContent === '2.000 s'")
             original = page.locator('#speed-value').inner_text()

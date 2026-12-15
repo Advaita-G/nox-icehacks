@@ -108,7 +108,12 @@ export function initAssistantPanel(host: AssistantPanelHost) {
   const paste = (event: ClipboardEvent) => { const file = imageTransfer(event.clipboardData); if (file) { event.preventDefault(); void receivePhoto(file); } };
   const dragover = (event: DragEvent) => { if ([...(event.dataTransfer?.items ?? [])].some(item => item.kind === 'file' && item.type.startsWith('image/'))) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'; } };
   const drop = (event: DragEvent) => { const file = imageTransfer(event.dataTransfer); if (file) { event.preventDefault(); void receivePhoto(file); } };
-  document.addEventListener('paste', paste); stage.addEventListener('dragover', dragover); stage.addEventListener('drop', drop);
+  const welcome = document.querySelector<HTMLElement>('nox-intro')!;
+  document.addEventListener('paste', paste);
+  for (const target of [stage, welcome]) {
+    target.addEventListener('dragover', dragover);
+    target.addEventListener('drop', drop);
+  }
   start.onclick = async () => {
     if (starting || start.disabled) return;
     open(); form.hidden = false; keyboard.setAttribute('aria-expanded', 'true');
@@ -122,7 +127,7 @@ export function initAssistantPanel(host: AssistantPanelHost) {
     event.preventDefault(); const text = input.value.trim(); if (!text) return; input.value = '';
     try { await host.onSend(text); } catch (cause) { if (!input.value) input.value = text; failure(cause); }
   };
-  const intro = document.querySelector('nox-intro')!.shadowRoot!;
+  const intro = welcome.shadowRoot!;
   intro.querySelector<HTMLButtonElement>('#talk')!.onclick = () => start.click();
   intro.querySelector<HTMLButtonElement>('#type')!.onclick = () => showKeyboard();
   intro.querySelector<HTMLButtonElement>('#demo')!.onclick = () => {
@@ -139,6 +144,15 @@ export function initAssistantPanel(host: AssistantPanelHost) {
   setState('idle');
   return {
     setState, hearing, setSceneAvailable, say: (text: string) => append('assistant', text), heard: (text: string) => append('user', text), error, open,
-    destroy: () => { desktop.removeEventListener('change', syncHistory); photoSequence++; size?.disconnect(); sourceWatch.disconnect(); document.removeEventListener('paste', paste); stage.removeEventListener('dragover', dragover); stage.removeEventListener('drop', drop); panel.remove(); workspace.style.removeProperty('--assistant-height'); delete document.body.dataset.room; }
+    destroy: () => {
+      desktop.removeEventListener('change', syncHistory);
+      photoSequence++; size?.disconnect(); sourceWatch.disconnect();
+      document.removeEventListener('paste', paste);
+      for (const target of [stage, welcome]) {
+        target.removeEventListener('dragover', dragover);
+        target.removeEventListener('drop', drop);
+      }
+      panel.remove(); workspace.style.removeProperty('--assistant-height'); delete document.body.dataset.room;
+    }
   };
 }

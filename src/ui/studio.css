@@ -187,3 +187,4 @@ body:not([data-room=experiment]) #conditions,body[data-tools=open] #conditions,b
  body[data-room=experiment][data-tools=closed]:has(#analysis:not([hidden])) #analysis {top:calc(var(--header-h) + 84px)}
  body[data-room=experiment][data-tools=closed] #analysis .analysis-heading {grid-template-columns:minmax(0,1fr) auto}
 }
+.shell #library-drawer :is(#new,#experiment-name) {min-height:44px}
