@@ -1,6 +1,13 @@
 export interface AssistantReply { message: string; reviewRequired: boolean; changes: string[] }
 type Message = string | Promise<string>;
+/** A word problem the bench can solve and simulate itself, or the one value it still needs. */
+export type ProblemPlan = { run(): Message } | { ask: string; unit?: string };
 export interface AssistantHost {
+  solve?(text: string): ProblemPlan | undefined;
+  /** True for a physics question that must be answered with a running scene, not left as an unapplied edit. */
+  asksProblem?(text: string): boolean;
+  /** Shown while a slow model request is pending. */
+  waiting?(message: string): void;
   measure?(text: string): string | undefined;
   demo(topic?: string): Message;
   run(seconds?: number): Message;
@@ -37,6 +44,7 @@ export class AssistantActions {
   private pending?: { id: number };
   private awaitingAnswer = false;
   private reviewOpen = false;
+  private question?: { text: string; ask: string; unit?: string };
 
   private host: AssistantHost;
   constructor(host: AssistantHost) { this.host = host; }
@@ -47,7 +55,7 @@ export class AssistantActions {
     const answer = this.awaitingAnswer ? this.reviewId : undefined;
     if (!text) return Promise.resolve(reply('Tell me what you would like to do.'));
     if (cancel.test(text)) {
-      this.epoch++; this.pending = undefined; this.awaitingAnswer = false; this.reviewOpen = false;
+      this.epoch++; this.question = undefined; this.pending = undefined; this.awaitingAnswer = false; this.reviewOpen = false;
       // Cancellation interrupts a pending request; all other actions remain serialized.
       try { return Promise.resolve(this.host.cancel()).then(reply); }
       catch (error) { return Promise.reject(error); }
@@ -78,6 +86,11 @@ export class AssistantActions {
     if (this.host.hasDrawing?.() && this.host.interpret && /^(?:(?:can|could|would|will) you(?: please)? )?(?:build|make|create|recreate|turn|convert|render|model|simulate|interpret)\b/.test(text)) {
       if (this.reviewOpen) await this.host.cancel();
       return this.review(input, epoch, () => this.host.interpret!(input));
+    }
+    const plan = this.plan(input);
+    if (plan) {
+      if (this.reviewOpen) { this.pending = undefined; this.awaitingAnswer = false; this.reviewOpen = false; this.reviewId++; await this.host.cancel(); }
+      return reply('ask' in plan ? plan.ask : await plan.run());
     }
     if (!this.reviewOpen) {
       const measurement = this.host.measure?.(text);
@@ -124,7 +137,40 @@ export class AssistantActions {
       const gravity = /^(?:(?:set|change) (?:the )?)?gravity(?: (?:to|at))? ((?:minus |negative )?-?(?:\d+(?:\.\d+)?|\.\d+))(?: (?:m\/s2|m\/s²|meters per second squared))?$/.exec(text);
       if (gravity) words = `gravity ${gravity[1]!.replace(/^(?:minus|negative) /, '-')}`;
     }
-    return this.review(words, epoch);
+    return this.host.asksProblem?.(input) ? this.answer(input, epoch) : this.review(words, epoch);
+  }
+
+  /** A short reply such as “35 degrees” completes the question that asked for it. */
+  private plan(input: string): ProblemPlan | undefined {
+    const open = this.question; this.question = undefined;
+    // While the scene editor waits for an answer, only a new question may replace it.
+    if (!this.host.solve || this.awaitingAnswer && !this.host.asksProblem?.(input)) return undefined;
+    let text = input, plan = this.host.solve(input);
+    if (open && (!plan || 'ask' in plan)) {
+      const bare = /^(?:\d+\.?\d*|\.\d+|[a-z]+(?:[ -][a-z]+)?)$/i.test(input.replace(/[.!?]+$/, '')) && open.unit;
+      const joined = `${open.text} ${input.replace(/[.!?]+$/, '')}`, forms = bare ? [`${joined} ${open.unit}`, joined] : [joined];
+      for (const form of forms) {
+        const next = this.host.solve(form);
+        if (next && (!('ask' in next) || next.ask !== open.ask)) { text = form; plan = next; break; }
+      }
+    }
+    if (plan && 'ask' in plan) this.question = { text, ask: plan.ask, unit: plan.unit };
+    return plan;
+  }
+
+  /** The model builds questions the bench cannot solve itself. The scene then runs instead of waiting for a yes. */
+  private async answer(input: string, epoch: number): Promise<AssistantReply> {
+    this.host.waiting?.('This question needs the free AI. It can take about a minute. You can say cancel.');
+    let result: AssistantReply;
+    try { result = await this.review(input, epoch); }
+    catch (error) {
+      throw new Error(`I could not solve this one, and nothing was built. Try again, or ask one part at a time. Reason: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    if (epoch !== this.epoch || !result.reviewRequired) return result;
+    this.pending = undefined; this.awaitingAnswer = false; this.reviewOpen = false; this.reviewId++;
+    try { await this.host.apply(); } catch (error) { await this.host.cancel(); throw error; }
+    const running = await this.host.run();
+    return reply(`${result.message}\nThe AI wrote this answer and scene. Nox did not check its numbers.\n${running}`);
   }
 
   private async review(text: string, epoch: number, request = () => this.host.review(text)): Promise<AssistantReply> {

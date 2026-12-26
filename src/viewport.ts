@@ -263,12 +263,13 @@ export class Viewport {
     if (print.timer !== undefined) clearTimeout(print.timer);
     this.scene.remove(print.mesh); print.mesh.geometry.dispose(); (print.mesh.material as THREE.Material).dispose(); print.texture.dispose(); this.render();
   }
-  fit(setup: Scene): void {
+  fit(setup: Scene, path: readonly Vec3[] = []): void {
     const box = new THREE.Box3();
     for (const o of setup.objects) {
       const group = this.meshes.get(o.id);
       if (o.id !== 'floor' && !(o.fixed && /\b(?:ground|floor)\b/i.test(o.label)) && group) box.expandByObject(group, true);
     }
+    for (const p of path) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(0, 1, 0), new THREE.Vector3(8, 4, 8));
     const center = box.getCenter(new THREE.Vector3()), radius = box.getBoundingSphere(new THREE.Sphere()).radius;
     const vertical = this.camera.fov * Math.PI / 360, horizontal = Math.atan(Math.tan(vertical) * this.camera.aspect);

@@ -1,4 +1,6 @@
 import { readPhysics } from './assistant/measure.ts';
+import { asksProblem, isProblemScene, motionPoints, readProblem, reportProblem } from './physics/problems.ts';
+import type { Problem } from './physics/problems.ts';
 import './style.css';
 import './ui/shell.css';
 import { initShell } from './ui/shell.ts';
@@ -118,7 +120,7 @@ function refresh(): void {
   el('message').textContent = `${bench.notice || ''}${dirty ? ' Unsaved changes.' : ''}`;
   panels(); draw(); inputUI?.sync();
 }
-function fit(): void { draw(); viewport?.fit(bench.scene); }
+function fit(path?: readonly { x: number; y: number; z: number }[]): void { draw(); viewport?.fit(bench.scene, path); }
 function draw(): void {
   if (!bench || !viewport || viewport.transform.dragging) return;
   const baseline = bench.experiment.baseline;
@@ -147,7 +149,7 @@ function panels(): void {
   el<HTMLButtonElement>('replay').disabled = run.samples.length < 2;
   const { x: gx, y: gy, z: gz } = bench.scene.gravity;
   el('gravity-value').textContent = `Gravity  ${Math.hypot(gx, gy, gz).toFixed(2)} m/s²`;
-  el('moon').hidden = !body || bench.running || bench.replayTime !== null || bench.restartRequired || !!bench.experiment.baseline || sample.simulationTime < .1 || (gx === 0 && gy === -1.62 && gz === 0);
+  el('moon').hidden = !body || isProblemScene(bench.scene) || bench.running || bench.replayTime !== null || bench.restartRequired || !!bench.experiment.baseline || sample.simulationTime < .1 || (gx === 0 && gy === -1.62 && gz === 0);
   el('speed-meter').hidden = !body;
   el('baseline').textContent = bench.experiment.baseline ? 'Replace baseline' : 'Keep baseline';
   if (body) {
@@ -422,6 +424,24 @@ async function runAssistantScene(seconds?: number): Promise<string> {
   return seconds ? `Timed run to ${(initialTime + seconds).toFixed(3)} s. Select the speed readout to inspect the data.` : 'Running. You can pause, keep a baseline or compare runs.';
 }
 
+/** Question scenes share one experiment, one version each, so ten questions do not fill the experiment library. */
+let problemExperiment = '';
+async function runProblem(problem: Problem): Promise<string> {
+  if (!problem.scene) return reportProblem(problem, []);
+  if (bench.experiment.id === problemExperiment && !bench.experiment.baseline && !inputUI?.active) {
+    bench.pause(); bench.capture(); bench.reset();
+    bench.edit({ ...bench.commandContext, operations: [{ type: 'replace-scene', scene: problem.scene }] }, 'New physics question');
+    bench.experiment.name = problem.scene.name; selectedId = problem.finishes[0]?.id ?? '';
+    el<HTMLDialogElement>('source-dialog').close(); document.body.dataset.drawer = ''; assistantChanged();
+  } else { assistantScene(problem.scene); problemExperiment = bench.experiment.id; selectedId = problem.finishes[0]?.id ?? selectedId; }
+  bench.notice = ''; refresh(); fit(motionPoints(problem));
+  await assistantSay(`${problem.answer}\nWatch it run.`);
+  demoController?.abort(); const controller = new AbortController(); demoController = controller;
+  try { await runAssistantFor(problem.seconds, controller.signal); }
+  finally { if (demoController === controller) demoController = undefined; }
+  return reportProblem(problem, bench.selected.run.samples);
+}
+
 function startAssistant(): void {
   assistant = initAssistantPanel({
     onStart: () => { assistant.open(); if (voice.isActive) voice.stop(); else voice.start(); },
@@ -444,6 +464,14 @@ function startAssistant(): void {
     onError: message => assistant.error(message),
   });
   assistantActions = new AssistantActions({
+    asksProblem,
+    waiting: message => assistant.say(message),
+    solve: text => {
+      if (bench.scene.objects.length && !asksProblem(text)) return undefined;
+      const reading = readProblem(text);
+      if (!reading) return undefined;
+      return 'ask' in reading ? reading : { run: () => runProblem(reading.solved) };
+    },
     measure: text => readPhysics(text, bench.scene, bench.sample, selectedId),
     demo: async topic => {
       demoController?.abort(); const controller = new AbortController(); demoController = controller;
@@ -487,6 +515,7 @@ function startAssistant(): void {
     compare: compareMeasurements,
     moon: async () => {
       check(!inputUI?.active, 'Confirm or cancel your preview first.');
+      check(!isProblemScene(bench.scene), 'Ask the question again and add “on Earth and on the Moon”. I will run both together.');
       const seconds = bench.prepareMoonRun();
       const status = await runAssistantScene(seconds);
       if (!bench.running) return status;
