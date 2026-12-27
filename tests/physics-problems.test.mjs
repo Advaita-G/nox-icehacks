@@ -132,3 +132,119 @@ test('an ordinary edit still waits for confirmation', async () => {
   const h = host(), actions = new AssistantActions(h);
   assert.equal((await actions.handle('make the ramp 35 degrees')).reviewRequired, true); assert.deepEqual(h.calls, ['review:make the ramp 35 degrees']);
 });
+
+// Each answer names just the requested value. The explanation carries the physical assumptions.
+const formulas = [
+  ['A 500 g cart accelerates at 6 m/s². What net force acts on it?', '3 N'],
+  ['How much force accelerates 12 kg at 2.5 m/s^2?', '30 N'],
+  ['What is the mass if 24 N accelerates an object at 4 m/s²?', '6 kg'],
+  ['At 3 m/s² a body needs a net force of 45 newtons. Find its mass.', '15 kg'],
+  ['What acceleration does a 15 N net force give a 5 kg cart?', '3 m/s²'],
+  ['On a frictionless surface, 250 grams is pushed by 2 N. Calculate the acceleration.', '8 m/s²'],
+  ['A block slides down a 30 degree incline with friction coefficient 0.2. Find its acceleration.', '3.21 m/s²'],
+  ['With μ = 0.25, what is the acceleration of a 4 kg crate sliding down a 45° ramp?', '5.2 m/s²'],
+  ['An elevator rises at a constant speed of 3 m/s. What does the scale read for a 70 kg passenger?', '687 N'],
+  ['Find the apparent weight of a 50 kg person descending in a lift at steady velocity.', '491 N'],
+  ['A bus passes at 12 m/s as a car starts from rest at 3 m/s². When does the car catch up?', '8 s'],
+  ['A police car accelerates from rest at 4 m/s^2 as a truck passes at 20 m/s. How far before it catches the truck?', '200 m'],
+  ['A wheel of radius 20 cm rolls without slipping at 5 revolutions per second. How fast is it moving?', '6.28 m/s'],
+  ['How far does a bicycle wheel of diameter 70 cm roll in 12 turns?', '26.4 m'],
+  ['A wheel rolls 10 m without slipping. Its radius is 25 cm. How many rotations does it make?', '6.37 turns'],
+  ['A disk spins at 3 rev/s. What is its angular velocity?', '18.8 rad/s'],
+  ['How many revolutions per second is 240 rpm?', '4 rev/s'],
+  ['A 2 kg rock is dropped from 5 m. What is its kinetic energy just before hitting the ground?', '98.1 J'],
+  ['How much work is done lifting a 10 kg box 2 m?', '196 J'],
+  ['A rope pulls at 60 degrees with 80 N over 5 m. Calculate the work done.', '200 J'],
+  ['It takes 300 J of work to push a crate 6 m. What force was applied?', '50 N'],
+  ['How far can a 15 N force move a box doing 90 joules of work?', '6 m'],
+  ['A 50 N force does 100 J of work over 4 m. At what angle was the force applied?', '60 degrees'],
+  ['A crane does 12 kJ of work in 8 s. What is its average power?', '1,500 W'],
+  ['Find the power needed to lift 50 kg through 3 m in 5 seconds.', '294 W'],
+  ['How long does a 200 W motor need to do 1 kJ of work?', '5 s'],
+  ['For 2 minutes a motor delivers 0.5 kW. How much energy is transferred?', '60,000 J'],
+  ['A 3 kg object has a kinetic energy of 54 J. What is its speed?', '6 m/s'],
+  ['At 36 km/h its kinetic energy is 200 joules. Find the mass.', '4 kg'],
+  ['What is the KE of a 500 g ball at 4 m/s?', '4 J'],
+  ['Find the gravitational potential energy of a 4 kg mass 5 m above the ground.', '196 J'],
+  ['At what height does a 2 kg rock have 98.1 J of potential energy?', '5 m'],
+  ['A load 3 m high stores 90 J of GPE. With g = 10 m/s², what is its mass?', '3 kg'],
+  ['How fast will a coaster be going at 10 m if it starts at rest at 30 m?', '19.8 m/s'],
+  ['A roller coaster starts at rest at 40 m high. How fast is it going at the bottom?', '28 m/s'],
+  ['Starting at 6 m/s, a sled slides down a frictionless hill of height 5 m. Find its final speed.', '11.6 m/s'],
+  ['A frictionless cart goes uphill at 14 m/s. How high can it rise before stopping?', '9.99 m'],
+  ['A 1 kg ball at 3 m/s goes west then 3 m/s east in 2 s. What is the average force?', '3 N'],
+  ['A 0.15 kg baseball moving at 40 m/s is hit back at 50 m/s. The contact lasts 0.01 s. What is the average force?', '1,350 N'],
+  ['Over 20 ms a 200 g ball slows from 12 m/s to rest. Find the mean force magnitude.', '120 N'],
+  ['What impulse does a 30 N force exert in 0.2 s?', '6 N·s'],
+  ['A 0.5 kg ball hits a wall at 8 m/s and rebounds at 6 m/s. Find the change in momentum.', '7 N·s'],
+  ['An impulse of 18 N s acts over 3 s. What was the average force?', '6 N'],
+  ['A 60 kg person stands in an elevator accelerating upward at 2 m/s^2. What does the scale read?', '709 N'],
+  ['In a lift with downward acceleration 1.5 m/s², find the apparent weight of a 70 kg rider.', '582 N'],
+  ['A 60 km/h train leaves 1 hour before a 90 km/h train. How many hours before the faster catches up?', '2 h'],
+  ['A train leaves at 60 km/h. Another leaves 1 hour later at 90 km/h. When does it catch up?', '2 h'],
+  ['A cyclist at 8 m/s chases a runner 60 m ahead moving at 5 m/s. How long until the cyclist overtakes the runner?', '20 s'],
+  ['Two trains start 240 km apart and travel toward each other at 50 km/h and 70 km/h. When do they meet?', '2 h'],
+  ['Walking towards each other at 2 m/s and 3 m/s from 100 m apart, how far does the first walk before they meet?', '40 m'],
+  ['A wheel spins at 120 rpm with radius 0.3 m. What is the speed of a point on the rim?', '3.77 m/s'],
+  ['Find the tangential velocity of a wheel of diameter 80 cm rotating at 5 rad/s.', '2 m/s'],
+  ['What angular speed in rpm corresponds to a wheel radius of 0.5 m and rim speed of 3 m/s?', '57.3 rpm'],
+  ['Convert 90 rpm to rad/s.', '9.42 rad/s'],
+  ['A rotor turns at 10 radians per second. How many rpm is this?', '95.5 rpm'],
+  ['How many turns does a fan make in 15 s at 240 rpm?', '60 turns'],
+  ['At 12 rad/s, how many revolutions are made in 5 seconds?', '9.55 turns'],
+  ['A wheel completes 60 rotations in 30 s. Find its angular speed.', '12.6 rad/s'],
+  ['A bullet of mass 10 g moving at 400 m/s embeds in a 2 kg block on a string. How high does the block swing?', '0.202 m'],
+  ['A suspended 990 g block is struck by a 10 g pellet at 200 m/s which sticks in it. Find the maximum rise.', '0.204 m'],
+  ['A 20 kg child sits 3 m from the pivot of a seesaw. How far away must a 30 kg child sit to balance it?', '2 m'],
+  ['On a balanced lever, 60 N acts 2 m from the fulcrum. What force is needed on the other side at 3 m?', '40 N'],
+  ['A see-saw balances with 24 kg at 1.5 m. What mass sits opposite at 2 m?', '18 kg'],
+  ['A spring with stiffness 300 N/m is compressed 4 cm. What force is needed?', '12 N'],
+  ['How much force stretches a 2 N/cm spring by 80 mm?', '16 N'],
+  ['A force of 45 N stretches a spring 15 cm. Find its stiffness.', '300 N/m'],
+  ['By 5 cm a spring compresses under 4 newtons. What is the spring constant?', '80 N/m'],
+  ['A spring has k = 100 N/m. How far will it stretch under a 25 N load?', '0.25 m'],
+  ['What minimum speed keeps a car in contact at the top of a vertical loop of radius 5 m?', '7 m/s'],
+  ['A vertical circle has diameter 8 m. How fast must the bucket move at the highest point to keep the string taut?', '6.26 m/s'],
+];
+for (const [question, expected] of formulas) test(question, () => {
+  const { solved } = readProblem(question) ?? {};
+  assert.equal(solved?.answer.match(/-?\d[\d,.]* [^ .]+/)?.[0], expected, solved?.answer ?? question);
+  assert.equal(solved.answer.match(/\d[\d,.]*/g)?.length, 1, solved.answer);
+  assert.match(solved.why, /Why/);
+  if (!solved.scene) assert.doesNotMatch(reportProblem(solved, []), /too long/);
+});
+
+test('an unsupported target, ambiguous direction or extra fact prevents a formula answer', () => {
+  for (const question of [
+    'A resistor dissipates 80 J in 4 s. What is its electric power?',
+    'A heater raises the temperature using 100 J in 5 s. What power does it supply?',
+    'A car starts from rest at 3 m/s². When does it catch up?',
+    'A 3 kg object accelerates at 2 m/s² for 4 s. What is the net force?',
+    'A 4 kg box is on a slope with friction 0.2. What is the acceleration?',
+    'A wheel slips while rolling at 5 revolutions per second. The radius is 1 m. How fast does it travel?',
+    'How much work does a 10 N force do?', 'What power lifts 15 kg in 3 s?',
+    'A 4 kg ball has 20 J kinetic energy. What is its momentum?',
+    'A 3 kg ball moving at 4 m/s for 2 s. What is its kinetic energy?',
+    'What is the potential energy of a 2 kg box 3 m high and 1 m wide?',
+    'A roller coaster starts 20 m high at rest. How long until it reaches the bottom?',
+    'A 2 kg ball changes direction from north at 4 m/s to east at 3 m/s. What impulse acts?',
+    'A 2 kg ball strikes a wall at 8 m/s for 0.1 s. What is the average force?',
+    'An elevator accelerates at 2 m/s². What does a scale read for a 60 kg rider?',
+    'Cars are 40 m apart at 5 m/s and 6 m/s. When will they meet?',
+    'A 20 km/h bus starts 2 hours later than a 30 km/h bus. When will it catch up?',
+    'How fast is the rim of a wheel rotating at 90 rpm?',
+    'A 5 g bullet at 300 m/s embeds in a 1 kg block. How far does the block slide?',
+    'A 30 kg child sits on a seesaw. Where should a 20 kg child sit?',
+    'A spring is compressed 5 cm. How much force is required?',
+    'A spring stretches 5 cm with 10 N in 3 s. Find the stiffness.',
+    'Find the minimum speed at the bottom of a loop of radius 8 m.',
+  ]) assert.equal(readProblem(question)?.solved, undefined, question);
+});
+
+test('a formula answer keeps a true scene and never borrows a wrong one', () => {
+  const scene = question => readProblem(question).solved.scene;
+  assert.ok(scene('A 5 kg box is pushed with a 20 N force on a frictionless floor. What is its acceleration?'));
+  assert.ok(scene('A 5 kg object falls 10 m. What is its kinetic energy just before it hits the ground?'));
+  assert.equal(scene('A 60 kg person stands in an elevator accelerating upward at 2 m/s^2. What does the scale read?'), undefined);
+  assert.equal(scene('A 0.5 kg book sits on a shelf 1.8 m high. Find its gravitational potential energy.'), undefined);
+});

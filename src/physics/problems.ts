@@ -8,14 +8,15 @@ import type { Scene, SceneObject, Vec3 } from './scene.ts';
 import { DT, Physics } from './engine.ts';
 import type { Sample } from './engine.ts';
 import { object } from './examples.ts';
+import { readFormula, show } from './formulas.ts';
 import { ZERO } from './math.ts';
 
-type Dim = 'length' | 'speed' | 'angle' | 'mass' | 'time' | 'accel' | 'force' | 'stiffness' | 'area' | 'density' | 'rate' | 'number';
-interface Quantity { value: number; dim: Dim; raw: string; before: string; after: string; index: number; used: boolean }
+export type Dim = 'length' | 'speed' | 'angle' | 'mass' | 'time' | 'accel' | 'force' | 'stiffness' | 'area' | 'density' | 'rate' | 'turns' | 'energy' | 'power' | 'impulse' | 'number';
+export interface Quantity { value: number; dim: Dim; raw: string; before: string; after: string; index: number; used: boolean }
 interface World { name: string; where: string; g: number }
 /** What the simulation must reach. `expected` is in simulated units; divide by the scales to get real ones. */
 export interface Finish { label: string; id: string; kind: 'travel' | 'land' | 'peak' | 'period' | 'speed' | 'rebound'; axis: Vec3; distance: number; expected: number; range?: number }
-export interface Problem { answer: string; why: string; scene?: Scene; seconds: number; finishes: Finish[]; lengthScale: number; timeScale: number }
+export interface Problem { formula?: boolean; answer: string; why: string; scene?: Scene; seconds: number; finishes: Finish[]; lengthScale: number; timeScale: number }
 export type ProblemReading = { solved: Problem } | { ask: string; unit?: string };
 
 const WORLDS: [RegExp, string, string, number][] = [
@@ -30,7 +31,12 @@ const UNITS: [Dim, string, (unit: string) => number][] = [
   ['accel', '(?:m\\s*\\/\\s*s(?:\\s*\\/\\s*s|\\^?2|²)|met(?:er|re)s? per second(?: squared| per second)|ft\\s*\\/\\s*s(?:\\^?2|²)|feet per second squared)', u => /^f/.test(u) ? .3048 : 1],
   ['speed', '(?:km\\s*\\/\\s*h(?:r|our)?|kph|kmh|kilomet(?:er|re)s? (?:per|an) hour)', () => 1 / 3.6], ['speed', '(?:mph|mi\\s*\\/\\s*hr?|miles? (?:per|an) hour)', () => .44704],
   ['speed', '(?:ft\\s*\\/\\s*s|fps|(?:feet|foot) (?:per|a) second)', () => .3048], ['speed', '(?:cm\\s*\\/\\s*s|centimet(?:er|re)s? per second)', () => .01], ['speed', '(?:m\\s*\\/\\s*s(?:ec)?|mps|met(?:er|re)s? (?:per|a) second)', () => 1],
-  ['rate', '(?:rpm|rev(?:olution)?s? per minute)', () => Math.PI / 30], ['rate', '(?:rad(?:ian)?s?\\s*(?:\\/\\s*s|per second))', () => 1],
+  ['energy', '(?:kj|kilojoules?|j|joules?)', u => /^k/.test(u) ? 1000 : 1],
+  ['power', '(?:kw|kilowatts?|w|watts?)', u => /^k/.test(u) ? 1000 : 1],
+  ['impulse', '(?:(?:ns|n(?:ewtons?)?[\\s·⋅*.-]+s)(?:ec(?:ond)?s?)?|kg[\\s·⋅*]*m\\s*\\/\\s*s)', () => 1],
+  ['rate', '(?:hz|rps|(?:rev(?:olution)?s?|turns?|rotations?)\\s*(?:\\/\\s*s(?:ec)?|(?:per|each|a) second))', () => 2 * Math.PI],
+  ['rate', '(?:rpm|(?:rev(?:olution)?s?|turns?|rotations?)\\s*(?:\\/\\s*min|per minute))', () => Math.PI / 30], ['rate', '(?:rad(?:ian)?s?\\s*(?:\\/\\s*s(?:ec)?|(?:per|each|a) second))', () => 1],
+  ['turns', '(?:rev(?:olution)?s?|turns?|rotations?)', () => 1],
   ['stiffness', '(?:n\\s*\\/\\s*cm)', () => 100], ['stiffness', '(?:n\\s*\\/\\s*m|newtons? (?:per|a) met(?:er|re))', () => 1],
   ['mass', '(?:kg|kilos?|kilograms?|lbs?|pounds?|oz|ounces?|tons?|tonnes?|grams?|g)', u => /^k/.test(u) ? 1 : /^(?:l|p)/.test(u) ? .45359237 : /^o/.test(u) ? .0283495 : /^t/.test(u) ? 1000 : .001],
   ['angle', '(?:°|º|deg(?:ree)?s?|rad(?:ian)?s?)', u => /^r/.test(u) ? 1 : Math.PI / 180],
@@ -40,14 +46,14 @@ const UNITS: [Dim, string, (unit: string) => number][] = [
 ];
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
-const UNIT_WORD = '(?=[\\s-]+(?:point |degrees?|deg|met|feet|foot|ft|inch|kilo|gram|pound|newton|second|minute|hour|mile|yard|centi|milli|km|kg|cm|m\\b|s\\b|lbs?\\b))';
+const UNIT_WORD = '(?=[\\s-]+(?:point |joule|watt|rpm|rps|rad|rev|turns?\\b|rotations?\\b|j\\b|w\\b|n\\b|degrees?|deg|met|feet|foot|ft|inch|kilo|gram|pound|newton|second|minute|hour|mile|yard|centi|milli|km|kg|cm|m\\b|s\\b|lbs?\\b))';
 
 /** Spoken numbers become digits, but only directly before a unit: "one ball" stays a word. */
 function digits(text: string): string {
   const one = ONES.join('|'), ten = TENS.join('|');
   const small = (word?: string) => word ? Math.max(0, ONES.indexOf(word)) : 0;
   return text.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\s+/g, ' ')
-    .replace(/(?<![\w.])(\d+\.?\d*) to (\d+\.?\d*) ?(mph|m\/s|km\/h|kph|ft\/s|miles per hour|meters per second)(?![\w^²\/])/g, '$1 $3 to $2 $3')
+    .replace(/(?<![\w.])(-?\d+\.?\d*) to (-?\d+\.?\d*) ?(mph|m\/s|km\/h|kph|ft\/s|miles per hour|meters per second)(?![\w^²\/])/g, '$1 $3 to $2 $3')
     .replace(new RegExp(`\\b(?:(a|${one}) hundred(?: and)?[ -]?)?(?:(${ten})(?:[ -](${one}))?|(${one}))?((?: point (?:${one}))+)?${UNIT_WORD}`, 'g'), (match, hundred, tens, unit, single, point) => {
       if (!hundred && !tens && !single) return match;
       const whole = (hundred ? (hundred === 'a' ? 1 : small(hundred)) * 100 : 0) + (tens ? (TENS.indexOf(tens) + 2) * 10 : 0) + small(unit) + small(single);
@@ -73,10 +79,6 @@ function quantities(text: string): Quantity[] {
   return found;
 }
 
-const show = (n: number): string => {
-  const size = Math.abs(n); if (size < 1e-9) return '0';
-  return size >= 1000 ? Math.round(n).toLocaleString('en-US') : size >= .001 ? String(Number(n.toPrecision(3))) : n.toExponential(2);
-};
 const degrees = (radians: number) => `${show(radians * 180 / Math.PI)}°`;
 /** Largest 1, 2 or 5 times a power of ten that is not above the value. */
 const nice = (value: number): number => { const power = 10 ** Math.floor(Math.log10(value) + 1e-9), lead = value / power; return (lead >= 5 ? 5 : lead >= 2 ? 2 : 1) * power; };
@@ -131,11 +133,29 @@ class Setup {
   }
 }
 
-const INSTANT = /^(?:make|set|change|increase|decrease|raise|lower|move|rotate|add|remove|delete|turn|double|halve|resize|scale|put|give|attach|connect|select|tilt)\b/;
-const ASKS = /\?|\b(?:how (?:long|far|fast|high|much|many|tall|big|hard|heavy)|what|when|find|calculate|determine|compute|solve|which|time (?:taken|it takes)|will it take|simulate|show me)\b/;
-const OUTSIDE = /\b(?:loop|bank(?:ed|ing)|charges?|electric\w*|magnet\w*|current|volt\w*|circuit|temperature|heat|gas|wind|water|river|boat|buoyan\w*|float\w*|fluid|lens|light|wave\w*|elevator|overtakes?|catch(?:es)? up|same time as|meet|torque|lever|seesaw|see-saw|ladder|rocket|vertical circle|tension in each)\b/;
+function circularScene(worlds: World[], r: number, v: number) {
+  const T = 2 * Math.PI * r / v, k = 2.5 / r, q = Math.max(T < 1.5 ? 3 / T : T > 10 ? 8 / T : 1, v * k / 20), setup = new Setup('Motion in a circle', worlds, k, q, true), turn = 2 * Math.PI / (T * q);
+  setup.add(object('block', 'center', { label: 'Center', fixed: true, position: { x: 0, y: 1, z: 0 }, width: .25, height: .25, depth: .25 }));
+  setup.add(object('ball', 'mover', { label: 'Moving body', position: { x: 2.5, y: 1, z: 0 }, width: .6, height: .6, depth: .6, friction: 0, velocity: { x: 0, y: 0, z: -turn * 2.5 }, angularVelocity: { x: 0, y: turn, z: 0 } }));
+  setup.scene.constraints.push({ id: 'tether', type: 'hinge', bodyA: 'center', bodyB: 'mover', anchorA: { ...ZERO }, anchorB: { x: -2.5, y: 0, z: 0 }, axisA: { ...UP }, axisB: { ...UP } });
+  return { setup, T, q };
+}
 
-export function readProblem(input: string): ProblemReading | undefined {
+function springScene(worlds: World[], stretch: number, w: number) {
+  const T = 2 * Math.PI / w;
+  const q = Math.max(T < 1 ? 2 / T : T > 9 ? 9 / T : 1, w / 12), setup = new Setup('Mass on a spring', worlds, 1 / stretch, q, true), rate = w / q;
+  setup.add(object('block', 'wall', { label: 'Wall', fixed: true, position: { x: -3, y: 1, z: 0 }, width: .3, height: 1.4, depth: 1.4 }));
+  setup.add(object('ball', 'mass', { label: 'Mass', position: { x: 1, y: 1, z: 0 }, width: .8, height: .8, depth: .8, friction: 0 }));
+  setup.scene.constraints.push({ id: 'spring', type: 'spring', bodyA: 'wall', bodyB: 'mass', anchorA: { ...ZERO }, anchorB: { ...ZERO }, length: 3, stiffness: rate ** 2, damping: 0 });
+  return { setup, rate };
+}
+
+const INSTANT = /^(?:make|set|change|increase|decrease|raise|lower|move|rotate|add|remove|delete|turn|double|halve|resize|scale|put|give|attach|connect|select|tilt)\b/;
+const ASKS = /\?|\b(?:how (?:long|far|fast|high|much|many|tall|big|hard|heavy)|what|when|find|calculate|determine|compute|solve|convert|express|which|time (?:taken|it takes)|will it take|simulate|show me)\b/;
+const OUTSIDE = /°\s*[cf]\b|\b(?:bank(?:ed|ing)|charges?|electric\w*|magnet\w*|current|volt\w*|circuits?|batter(?:y|ies)|resistors?|ohms?|amps?|amperes?|capacitors?|temperature\w*|thermal|heat\w*|cooling|kelvin|celsius|fahrenheit|gas|wind|water|river|boat|buoyan\w*|float\w*|fluid|lens|light|wave\w*|same time as|torque|ladder|rocket|tension in each)\b/;
+
+/** scenesOnly skips the direct formulas, so their answers can borrow a scene the older builders already make. */
+export function readProblem(input: string, scenesOnly = false): ProblemReading | undefined {
   const text = digits(input.toLowerCase().replace(/[’‘]/g, "'").replace(/[“”]/g, '"')).trim();
   const all = quantities(text), asks = ASKS.test(text);
   const timeOnly = /\ban? \w+\b.*\b(?:falls?|fell|dropped)\b|\b(?:pendulum|satellite)\b.*\bperiod\b/.test(text) && all.some(q => q.dim === 'time');
@@ -155,6 +175,35 @@ export function readProblem(input: string): ProblemReading | undefined {
   if (worlds.length > 4 || worlds.some(w => w.g < .1 || w.g > 28)) return undefined;
   const many = worlds.length > 1;
   const each = (line: (g: number) => string) => worlds.map(w => many ? `${w.name}: ${line(w.g)}` : `${line(w.g).replace(/^[a-z]/, c => c.toUpperCase())}${w.name === 'Earth' && !has(/\bearth\b/) ? '' : ` ${w.where}`}`).join('\n');
+
+  const formula = scenesOnly ? undefined : readFormula(text, all, worlds[0]!.g, many);
+  if (formula === null) return undefined;
+  if (formula) {
+    const { answer, why, motion } = formula;
+    const solved: Problem = { answer, why, formula: true, seconds: 0, finishes: [], lengthScale: 1, timeScale: 1 };
+    const animate = (setup: Setup, note: string, finish: Finish) => {
+      solved.scene = setup.done([note]); solved.lengthScale = setup.k; solved.timeScale = setup.q;
+      solved.seconds = finish.kind === 'period' ? 1.35 * finish.expected : 3;
+      solved.finishes.push(finish);
+    };
+    if (motion?.kind === 'circle') {
+      const { setup, T, q } = circularScene(worlds, motion.radius, motion.speed);
+      animate(setup, 'The moving ball marks a point on the rim.', { label: '', id: 'mover', kind: 'period', axis: X, distance: 2.5, expected: T * q });
+    } else if (motion?.kind === 'spring') {
+      const { setup, rate } = springScene(worlds, motion.stretch, Math.sqrt(motion.stiffness / motion.mass));
+      animate(setup, 'Equivalent horizontal oscillation around equilibrium, scaled to the same period.', { label: '', id: 'mass', kind: 'period', axis: X, distance: 1, expected: 2 * Math.PI / rate });
+    } else if (motion?.kind === 'steady' && motion.speed && motion.mass >= LIMITS.massMin && motion.mass <= LIMITS.massMax) {
+      const k = nice(6 / motion.speed), v = motion.speed * k, setup = new Setup('Steady motion', worlds, k, 1, true);
+      setup.add(object('block', 'mover', { label: 'Moving body', position: { x: -1.5 * v, y: .5, z: 0 }, mass: motion.mass, velocity: { x: v, y: 0, z: 0 } }));
+      animate(setup, 'The body moves freely at constant speed.', { label: '', id: 'mover', kind: 'speed', axis: X, distance: 0, expected: v });
+    }
+    // A scale in an elevator or a book on a shelf must not borrow a picture of something else.
+    if (!solved.scene && /^(?:Acceleration|Force|Mass|Kinetic energy)\b/.test(answer)) {
+      const built = readProblem(input, true);
+      if (built && 'solved' in built && built.solved.scene) return { solved: { ...built.solved, answer, why } };
+    }
+    return { solved };
+  }
 
   // Sizes of the moving body never change these answers unless a formula below asks for them.
   const area = pick('area'), airDensity = pick('density');
@@ -297,10 +346,7 @@ export function readProblem(input: string): ProblemReading | undefined {
     const hanging = given === undefined && force === undefined && mass !== undefined && x !== undefined, k = given ?? (x ? (force ?? (mass ?? 0) * g) / x : 0);
     if (!(k > 0)) return { ask: 'How stiff is the spring, in newtons per meter? Or how far does a known weight stretch it?' };
     const m = mass ?? 1, stretch = x ?? (force ? force / k : .1), w = Math.sqrt(k / m), T = 2 * Math.PI / w;
-    const q = Math.max(T < 1 ? 2 / T : T > 9 ? 9 / T : 1, w / 12), setup = new Setup('Mass on a spring', worlds, 1 / stretch, q, true), rate = w / q;
-    setup.add(object('block', 'wall', { label: 'Wall', fixed: true, position: { x: -3, y: 1, z: 0 }, width: .3, height: 1.4, depth: 1.4 }));
-    setup.add(object('ball', 'mass', { label: 'Mass', position: { x: 1, y: 1, z: 0 }, width: .8, height: .8, depth: .8, friction: 0 }));
-    setup.scene.constraints.push({ id: 'spring', type: 'spring', bodyA: 'wall', bodyB: 'mass', anchorA: { ...ZERO }, anchorB: { ...ZERO }, length: 3, stiffness: rate ** 2, damping: 0 });
+    const { setup, rate } = springScene(worlds, stretch, w);
     const facts = [hanging || given === undefined ? `The spring stiffness is ${show(k)} N/m.` : '', x !== undefined && mass === undefined ? `It needs ${show(k * stretch)} N of force and stores ${show(.5 * k * stretch ** 2)} J.` : '',
       mass !== undefined ? `One full back-and-forth takes ${show(T)} s.` : '', x !== undefined && mass !== undefined && !hanging ? `Its top speed is ${speed(stretch * w)}.` : '',
       has(/\bhow high|height\b/) && x !== undefined && mass !== undefined ? `That energy can lift it ${metres(.5 * k * stretch ** 2 / (m * g))}.` : ''].filter(Boolean);
@@ -316,10 +362,7 @@ export function readProblem(input: string): ProblemReading | undefined {
     const grip = mu !== undefined && !given && !spin && !period, v = given ?? (spin ? spin * r! : period ? 2 * Math.PI * r! / period : grip ? Math.sqrt(mu! * worlds[0]!.g * r!) : undefined);
     if (!v) return { ask: 'How fast does it move around the circle, in meters per second?', unit: 'm/s' };
     if (mu !== undefined && !grip) return undefined;
-    const T = 2 * Math.PI * r! / v, k = 2.5 / r!, q = Math.max(T < 1.5 ? 3 / T : T > 10 ? 8 / T : 1, v * k / 20), setup = new Setup('Motion in a circle', worlds, k, q, true), turn = 2 * Math.PI / (T * q);
-    setup.add(object('block', 'center', { label: 'Center', fixed: true, position: { x: 0, y: 1, z: 0 }, width: .25, height: .25, depth: .25 }));
-    setup.add(object('ball', 'mover', { label: 'Moving body', position: { x: 2.5, y: 1, z: 0 }, width: .6, height: .6, depth: .6, friction: 0, velocity: { x: 0, y: 0, z: -turn * 2.5 }, angularVelocity: { x: 0, y: turn, z: 0 } }));
-    setup.scene.constraints.push({ id: 'tether', type: 'hinge', bodyA: 'center', bodyB: 'mover', anchorA: { ...ZERO }, anchorB: { x: -2.5, y: 0, z: 0 }, axisA: { ...UP }, axisB: { ...UP } });
+    const { setup, T, q } = circularScene(worlds, r!, v);
     return build(`${grip ? `The top safe speed is ${speed(v)}.\n` : ''}Inward acceleration ${show(v * v / r!)} m/s²${mass ? `, inward force ${show(mass * v * v / r!)} N` : ''}.\nOne turn takes ${show(T)} s at ${speed(v)}.`,
       ['Why: inward acceleration = speed² ÷ radius.', grip && 'Friction is the only inward pull, so top speed = √(friction × gravity × radius).'], setup, ['A light rod gives the inward pull in the model.'], T * q * 1.35,
       [{ label: '', id: 'mover', kind: 'period', axis: X, distance: 2.5, expected: T * q }]);
@@ -529,6 +572,7 @@ export function measureFinish(samples: readonly Sample[], finish: Finish): { val
 /** The final words: the answer, what the simulation measured, then the reason. */
 export function reportProblem(problem: Problem, samples: readonly Sample[]): string {
   const { k, q } = { k: problem.lengthScale, q: problem.timeScale }, read = problem.finishes.map(f => ({ f, got: measureFinish(samples, f) }));
+  if (!problem.scene && problem.formula) return `${problem.answer}\n${problem.why}`;
   if (!problem.scene) return `${problem.answer}\nThis motion is too long to simulate in 30 seconds, so this is the formula answer only.\n${problem.why}`;
   if (!read.length || read.some(r => !r.got)) return `${problem.answer}\nThe run ended before I could measure it, so this is the formula answer only.\n${problem.why}`;
   const words = join(read.map(({ f, got }) => {
@@ -538,6 +582,7 @@ export function reportProblem(problem: Problem, samples: readonly Sample[]): str
     return `${show(value / q)} s${f.range ? ` and ${show(got!.range! / k)} m` : ''}${tag}`;
   }));
   const off = Math.max(...read.map(({ f, got }) => Math.abs(got!.value - f.expected) / Math.max(Math.abs(f.expected), .05)));
+  if (problem.formula) return `${problem.answer}\nSimulation measured motion ${off > .02 ? 'more than 2% from the prediction' : 'consistent with the prediction'}.\n${problem.why}`;
   const model = [k !== 1 && `the size is ${k < 1 ? `1/${show(1 / k)}` : `${show(k)} times`} of real`, Math.abs(q - 1) > 1e-9 && `it plays ${q > 1 ? `${show(q)} times slower` : `${show(1 / q)} times faster`} than real`].filter(Boolean).join(' and ');
   return `${problem.answer}\nSimulation measured ${words}.${off > .02 ? ' That is more than 2% from the formula, so trust the formula.' : ''}\n${problem.why}${model ? `\nIn this scene ${model}. The answers above are real values.` : ''}`;
 }
