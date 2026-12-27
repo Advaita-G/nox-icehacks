@@ -144,7 +144,7 @@ export function readFormula(text: string, all: Quantity[], g: number, many: bool
     const headOn = has(/\b(?:towards? (?:each other|one another)|head[- ]on|opposite directions?|approach(?:ing)? each other)\b/);
     const aCar = value('accel');
     if (aCar !== undefined) {
-      if (gravityGiven || headOn || !chase || !has(rest) || !(aCar > 0) || !speed || speed < 0 ||
+      if (gravityGiven || headOn || !chase || !(has(rest) || has(/\bparked\b/)) || !(aCar > 0) || !speed || speed < 0 ||
         !(fits('speed', 'accel') || fits('speed', 'accel', 'length') || fits('speed', 'accel', 'time'))) return null;
       if (distance !== undefined && !has(/\b(?:ahead|behind|head start|gap)\b/) || time && !has(/\b(?:later|delay\w*|head start)\b/)) return null;
       const lead = distance ?? speed * (time ?? 0);
@@ -225,7 +225,10 @@ export function readFormula(text: string, all: Quantity[], g: number, many: bool
   }
 
   const turns = value('turns'), circle = 2 * Math.PI;
-  const rolling = has(/\b(?:rolls?|rolling|rolled)\b/) && has(/\b(?:wheel|tire|tyre|bicycle|bike)\b/) && !has(/\b(?:ramp|slope|incline|hill)\b/);
+  // The speed of the whole bike is the rolling speed of its wheels, unless the bike stands still.
+  const riding = has(/\bhow fast (?:is|does|will|was) the (?:bike|bicycle|cyclist|rider|car|cart|scooter|skateboard|truck|train) (?:mov|go|travel)/) &&
+    !has(/\b(?:stationary|exercise|upside|stand|lifted|jacked|off the ground|spins? freely|stuck)\b/);
+  const rolling = (riding || has(/\b(?:rolls?|rolling|rolled)\b/)) && has(/\b(?:wheels?|tires?|tyres?|bicycle|bike)\b/) && !has(/\b(?:ramp|slope|incline|hill)\b/);
   if (rolling || rate !== undefined || turns !== undefined || has(/\b(?:rpm|rps|rad\/s|angular (?:speed|velocity)|rim|tangential (?:speed|velocity)|revolutions?|rotations?)\b/)) {
     if (has(/\b(?:centripetal|inward|period)\b/) && (goal === 'force' || goal === 'other')) return;
     if (gravityGiven || has(/\b(?:accelerat\w*|slows?|speeds up)\b/)) return null;
